@@ -18,10 +18,10 @@
 #define VERSION_DATE		"1404"
 #define VERSION_ITERATION	"01"
 
-#define VERSIONDISP			"R8_00" // Shown in console. //mxd. (VERSION_MAJOR"."VERSION_MINOR) in original logic.
+#define VERSIONDISP			"dev"
 #define VERSIONFULL			(VERSION_MAJOR"."VERSION_MINOR"."VERSION_LOCAL"."VERSION_DATE"."VERSION_ITERATION) // Stored in version cvar.
 
-#define GAME_NAME			"Heretic 2 Remastered" //mxd
+#define GAME_NAME			"HereticIIDOS"
 #define GAME_FULLNAME		GAME_NAME" "VERSIONDISP //mxd
 
 #ifdef NDEBUG

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-	project(Heretic2DOS LANGUAGES C CXX)
+	project(HereticIIDOS LANGUAGES C CXX)
 endif()
 
 if(NOT DOS OR NOT DJGPP)
@@ -15,7 +15,6 @@ set(H2_DOS_OUTPUT_DIR "${CMAKE_BINARY_DIR}/guest" CACHE PATH "Directory for DOS 
 set(H2_DOS_DEFINITIONS
 	H2_DOS
 	H2_STATIC_GAME
-	H2_NO_FFMPEG
 	H2_NO_NETWORK
 	H2_NO_OGG
 	H2_NO_OPENAL
@@ -181,7 +180,6 @@ add_executable(SILVER
 	${H2_DOS_CLIENT_SOURCES}
 	${H2_DOS_SERVER_SOURCES}
 	"${H2_REPO_ROOT}/src/unix/cd_audio_stub.c"
-	"${H2_REPO_ROOT}/src/unix/cl_mp4_stub.c"
 	"${H2_REPO_ROOT}/src/win32/clfx_dll.c"
 	"${H2_REPO_ROOT}/src/win32/snd_dll.c"
 	"${H2_REPO_ROOT}/src/win32/vid_dll.c"

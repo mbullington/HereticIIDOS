@@ -38,7 +38,6 @@
 #include "menus/menu_worldmap.h"
 
 cvar_t* menus_active;
-static cvar_t* quick_menus; //TODO: add UI control (in menu_misc.c menu?).
 
 cvar_t* m_item_defaults;
 
@@ -135,8 +134,6 @@ char m_text_high[MAX_QPATH];
 const char* yes_no_names[] = { "no", "yes", NULL };
 
 static qboolean m_entersound; // Play after drawing a frame, so caching won't disrupt the sound. //TODO: doesn't seem to be related to playing sounds. Rename?
-static qboolean m_widescreen_book; // True when widescreen book PNG is active; used to offset menu items outward.
-qboolean m_skip_bg_fill; //mxd. When true, Menu_DrawBG skips black background fill (used for loading screen starfield).
 
 m_drawfunc_t m_drawfunc;
 m_keyfunc_t m_keyfunc;
@@ -156,20 +153,6 @@ uint m_menu_side; // H2 (0 - right, 1 - left)
 static menulayer_t m_layers[MAX_MENU_DEPTH + 1]; // Q2: MAX_MENU_DEPTH
 static int m_menudepth;
 
-//mxd. Menu scribble animation state (Castlevania 64-style confirmation effect).
-#define SCRIBBLE_DURATION_MS	400
-#define SCRIBBLE_AMPLITUDE		3.0f
-#define SCRIBBLE_THICKNESS		3
-
-static struct
-{
-	qboolean active;
-	int start_time;
-	int x;
-	int y;
-	int width;
-} m_scribble;
-
 static void OnMainMenuOpened(void) // H2
 {
 	Cvar_Set("menus_active", "1");
@@ -185,7 +168,7 @@ static void OnMainMenuOpened(void) // H2
 }
 
 // Similar to M_PushMenu() in Q2.
-static void PushMenu(const m_drawfunc_t draw, const m_keyfunc_t key) 
+static void PushMenu(const m_drawfunc_t draw, const m_keyfunc_t key)
 {
 	int depth;
 
@@ -222,14 +205,9 @@ void M_PushMenu(const m_drawfunc_t draw, const m_keyfunc_t key) // H2
 		m_keyfunc = key;
 
 		if (m_menudepth == 0)
-		{
-			cls.m_menustate = MS_ZOOM_IN_START; //mxd. Always use zoom-in effect.
 			OnMainMenuOpened();
-		}
-		else
-		{
-			cls.m_menustate = MS_FADE_OUT_START;
-		}
+
+		cls.m_menustate = MS_PENDING;
 
 		cls.key_dest = key_menu;
 		PushMenu(draw, key);
@@ -253,7 +231,7 @@ void M_PopMenu(void)
 		m_keyfunc = NULL;
 	}
 
-	cls.m_menustate = MS_FADE_OUT_START;
+	cls.m_menustate = MS_PENDING;
 }
 
 char* Default_MenuKey(menuframework_t* menu, const int key)
@@ -506,10 +484,9 @@ qboolean Field_Key(menufield_t* field, int key)
 
 void M_ForceMenuOff(void)
 {
-	m_layers[0].draw = NULL;
 	m_keyfunc2 = NULL;
 	cls.key_dest = key_game;
-	cls.m_menustate = MS_FADE_IN_START;
+	cls.m_menustate = MS_PENDING;
 	m_menudepth = 0;
 
 	Key_ClearStates();
@@ -557,7 +534,6 @@ void M_Init(void)
 	Cmd_AddCommand("menu_city_map", M_Menu_City_Map_f);
 	Cmd_AddCommand("menu_objectives", M_Menu_Objectives_f);
 
-	quick_menus = Cvar_Get("quick_menus", "0", 0);
 	menus_active = Cvar_Get("menus_active", "0", 0);
 
 	m_banner_main = Cvar_Get("m_banner_main", "Main", 0);
@@ -590,7 +566,6 @@ void M_Init(void)
 	m_banner_cameracfg = Cvar_Get("m_banner_cameracfg", "Camera Config", 0);
 	m_banner_misc = Cvar_Get("m_banner_misc", "More Options", 0);
 	m_banner_info = Cvar_Get("m_banner_info", "Maps/Objectives", 0);
-	m_banner_updates = Cvar_Get("m_banner_updates", "Check for Updates", 0);
 
 	// Game menu.
 	m_item_tutorial = Cvar_Get("m_item_tutorial", "Tutorial", 0);
@@ -640,8 +615,6 @@ void M_Init(void)
 	m_item_contrast = Cvar_Get("m_item_contrast", "Contrast", 0);
 	m_item_minlight = Cvar_Get("m_item_minlight", "Min. light level", 0); //mxd
 	m_item_detail = Cvar_Get("m_item_detail", "Detail Level", 0);
-	m_item_hd_mode = Cvar_Get("m_item_hd_mode", "HD Mode", 0);
-	m_item_antialiasing = Cvar_Get("m_item_antialiasing", "Anti-Aliasing", 0);
 
 	// Options / Video Settings menus.
 	m_item_defaults = Cvar_Get("m_item_defaults", "Reset to Defaults", 0);
@@ -792,11 +765,9 @@ int M_GetMenuLabelX(const int text_width) // H2
 #define MENU_CENTER_X			(DEF_WIDTH / 2) //mxd
 #define BOOK_PAGE_PADDING		32 // Horizontal gap between book cover and page.
 #define BOOK_PAGE_WIDTH			(MENU_CENTER_X - BOOK_PAGE_PADDING)
-#define WIDESCREEN_BOOK_OFFSET	60 // Horizontal outward offset applied when the widescreen book is active.
 
 	const int x = (BOOK_PAGE_WIDTH - text_width) / 2;
-	const int ws_offset = (m_widescreen_book ? ((m_menu_side & 1) ? WIDESCREEN_BOOK_OFFSET : -WIDESCREEN_BOOK_OFFSET) : 0);
-	return x + ((m_menu_side & 1) ? MENU_CENTER_X + 6 : BOOK_PAGE_PADDING) + ws_offset; //mxd. Right page is a bit off-center...
+	return x + ((m_menu_side & 1) ? MENU_CENTER_X + 6 : BOOK_PAGE_PADDING);
 }
 
 int M_GetMenuOffsetY(const menuframework_t* menu) // H2
@@ -844,15 +815,6 @@ qboolean Menu_SelectItem(const menuframework_t* menu)
 				return Field_DoEnter((menufield_t*)item);
 
 			case MTYPE_ACTION:
-				//mxd. Trigger scribble animation on action item selection.
-				{
-					const int item_y = item->y + item->parent->y;
-					m_scribble.active = true;
-					m_scribble.start_time = curtime;
-					m_scribble.x = M_GetMenuLabelX(item->width);
-					m_scribble.y = item_y;
-					m_scribble.width = item->width;
-				}
 				Action_DoEnter((menuaction_t*)item);
 				return true;
 
@@ -1118,7 +1080,7 @@ static void InputKey_Draw(const menuinputkey_t* key, const qboolean selected) //
 		Com_sprintf(key_name, sizeof(key_name), "%s", Key_KeynumToString(keys[0]));
 	else
 		Com_sprintf(key_name, sizeof(key_name), "%s or %s", Key_KeynumToString(keys[0]), Key_KeynumToString(keys[1]));
-	
+
 	if (bind_grab && selected)
 		alpha = fabsf(cosf((float)curtime * 0.005f)); //mxd. Sys_Milliseconds() -> curtime.
 
@@ -1183,72 +1145,6 @@ static void SpinControl_Draw(const menulist_t* list, const qboolean selected)
 	}
 }
 
-//mxd. Draw Castlevania 64-style scribble animation underneath selected menu item.
-static void M_DrawScribbleAnimation(void)
-{
-	if (!m_scribble.active)
-		return;
-
-	const int elapsed = curtime - m_scribble.start_time;
-	if (elapsed >= SCRIBBLE_DURATION_MS)
-	{
-		m_scribble.active = false;
-		return;
-	}
-
-	// Calculate animation progress (0.0 to 1.0).
-	const float progress = (float)elapsed / SCRIBBLE_DURATION_MS;
-
-	// Alpha fades out as animation progresses.
-	const float alpha = (1.0f - progress) * cls.m_menualpha;
-	if (alpha <= 0.0f)
-		return;
-
-	// Convert menu coordinates to screen coordinates (centered under text).
-	// Width auto-adjusts based on selected item's text width.
-	const int text_center_virtual = m_scribble.x + m_scribble.width / 2;
-	const int center_x = (text_center_virtual * ui_screen_width / DEF_WIDTH) + ui_screen_offset_x;
-	const int width = (m_scribble.width * ui_screen_width / DEF_WIDTH); // Scale text width to screen coords.
-	const int base_x = center_x - width / 2;
-	const int base_y = (m_scribble.y + CONCHAR_LINE_HEIGHT) * viddef.height / DEF_HEIGHT;
-
-	// Draw connected pencil-like squiggly line by drawing small overlapping segments.
-	const paletteRGBA_t scribble_color = { .r = 0, .g = 0, .b = 0, .a = (byte)(alpha * 255) };
-	const int segment_size = max(2, (int)(ui_scale * 2)); // Small segments that overlap.
-	int prev_y = base_y;
-
-	// Use start_time as seed for consistent randomness per scribble instance.
-	const int seed = m_scribble.start_time;
-
-	for (int x = 0; x < width; x += segment_size - 1) // Overlap by 1 pixel for continuity.
-	{
-		// Combine multiple waves with pseudo-random noise for chaotic hand-drawn look.
-		const float pos = (float)x / (float)width;
-		const float time_offset = (float)elapsed * 0.025f;
-
-		// Multiple overlapping sine waves at different frequencies.
-		const float wave1 = sinf(pos * 15.0f + time_offset);
-		const float wave2 = sinf(pos * 23.0f + time_offset * 1.3f) * 0.7f;
-		const float wave3 = sinf(pos * 37.0f + time_offset * 0.8f) * 0.4f;
-
-		// Add pseudo-random jitter based on position and seed for irregular look.
-		const int noise_input = (int)(pos * 1000.0f) + seed;
-		const float noise = (float)((noise_input * 1103515245 + 12345) & 0x7fff) / 32768.0f - 0.5f;
-
-		const float combined = (wave1 + wave2 + wave3 + noise * 0.8f) * SCRIBBLE_AMPLITUDE * (1.0f - progress * 0.5f);
-		const int y_offset = (int)combined;
-		const int cur_y = base_y + y_offset;
-
-		// Draw segment connecting to previous point for smooth line.
-		const int min_y = min(prev_y, cur_y);
-		const int max_y = max(prev_y, cur_y);
-		const int height = max(SCRIBBLE_THICKNESS, max_y - min_y + SCRIBBLE_THICKNESS);
-		re.DrawFill(base_x + x, min_y, segment_size, height, scribble_color);
-
-		prev_y = cur_y;
-	}
-}
-
 void Menu_Draw(const menuframework_t* menu)
 {
 	// Draw contents.
@@ -1279,30 +1175,16 @@ void Menu_Draw(const menuframework_t* menu)
 				SpinControl_Draw((menulist_t*)item, i == menu->cursor);
 				break;
 
-					case MTYPE_SPINCONTROL:
-							SpinControl_Draw((menulist_t*)item, i == menu->cursor);
-							break;
+			case MTYPE_SPINCONTROL:
+				SpinControl_Draw((menulist_t*)item, i == menu->cursor);
+				break;
 
-						default: //mxd. Added default case.
-							Sys_Error("Unexpected menu item type %i", item->type);
-							break;
-					}
-				}
-
-				// Draw scribble animation effect underneath selected item.
-					M_DrawScribbleAnimation();
-
-					// Draw console tip in bottom left corner.
-					{
-						const char* tip = "` for console";
-						const paletteRGBA_t tip_color = { .r = 180, .g = 180, .b = 180, .a = (byte)(cls.m_menualpha * 180.0f) };
-						const int tip_x = 12 * viddef.width / DEF_WIDTH;
-						const int tip_y = (DEF_HEIGHT - 24) * viddef.height / DEF_HEIGHT;
-
-						for (int i = 0; tip[i] != '\0'; i++)
-							re.DrawChar(tip_x + i * ui_char_size, tip_y, ui_scale, tip[i], tip_color, false);
-					}
-				}
+			default: //mxd. Added default case.
+				Sys_Error("Unexpected menu item type %i", item->type);
+				break;
+		}
+	}
+}
 
 void Menu_DrawString(const int x, const int y, const char* name, const float alpha, const qboolean selected)
 {
@@ -1364,7 +1246,7 @@ static int GetLineLength(const char* text, int* text_len) // H2
 {
 	*text_len = 0;
 	int str_len = 0;
-	
+
 	while (*text != 0 && *text != '\n')
 	{
 		if (*text != '$' && *text != '%') //mxd. Don't count special chars.
@@ -1432,28 +1314,10 @@ void Menu_DrawBG(const char* bk_path, const float scale) //mxd
 	if (scale < 0.001f)
 		return;
 
-	// Hide widescreen parts (unless starfield is already drawn).
-	if (!m_skip_bg_fill)
-	{
-		paletteRGBA_t color = TextPalette[P_BLACK];
-		color.a = (byte)(scale * 255.0f); // Use scale, because cls.m_menualpha is used to fade-in menu text AFTER zoom-in effect finishes.
-		re.DrawFill(0, 0, viddef.width, viddef.height, color);
-	}
-
-	// Draw standard 4:3 menu BG.
+	paletteRGBA_t color = TextPalette[P_BLACK];
+	color.a = 255;
+	re.DrawFill(0, 0, viddef.width, viddef.height, color);
 	re.BookDrawPic(bk_path, scale, 1.0f);
-
-	// Draw widescreen book PNG on top for standard conback menus when display is wider than 4:3 and HD mode is enabled.
-	const qboolean is_widescreen = ((float)viddef.width * 0.75f > (float)viddef.height);
-	m_widescreen_book = (is_widescreen && strstr(bk_path, "conback") != NULL && Cvar_VariableValue("r_hd_textures") != 0.0f);
-	if (m_widescreen_book)
-	{
-		const int scaled_w = (int)(viddef.width * scale);
-		const int scaled_h = (int)(viddef.height * scale);
-		const int ox = (viddef.width - scaled_w) / 2;
-		const int oy = (viddef.height - scaled_h) / 2;
-		re.DrawStretchPic(ox, oy, scaled_w, scaled_h, "/book/Back/WidescreenBook.m32", 1.0f, DSP_NONE);
-	}
 }
 
 // Q2 counterpart
@@ -1468,12 +1332,6 @@ menucommon_t* Menu_ItemAtCursor(const menuframework_t* menu)
 	return NULL;
 }
 
-static float MenuAlpha(const int menutime) // H2
-{
-	const float alpha = (float)(curtime - menutime) / 250.0f; //mxd. Sys_Milliseconds() -> curtime.
-	return min(alpha, 1.0f);
-}
-
 void M_Draw(void)
 {
 	if (cls.key_dest != key_menu)
@@ -1482,97 +1340,20 @@ void M_Draw(void)
 	// Repaint everything next frame
 	SCR_DirtyScreen();
 
-	switch (cls.m_menustate)
+	if (m_menudepth == 0)
 	{
-		case MS_FADE_IN_START:
-			m_entersound = false;
-			cls.startmenu = curtime; //mxd. Sys_Milliseconds() -> curtime.
-			m_menu_side = ((m_menudepth & 1) == 0);
-			m_layers[0].draw = m_drawfunc;
-			m_keyfunc2 = m_keyfunc;
-			cls.m_menustate = MS_FADE_IN_LOOP;
-			cls.m_menualpha = 0.0f;
-			cls.m_menuscale = 1.0f;
-			m_drawfunc();
-			break;
-
-		case MS_FADE_IN_LOOP:
-			cls.m_menualpha = MenuAlpha(cls.startmenu);
-			m_layers[0].draw();
-			if (cls.m_menualpha == 1.0f || quick_menus->value > 1.0f)
-				cls.m_menustate = MS_OPENED;
-			break;
-
-		case MS_OPENED:
-			cls.m_menualpha = 1.0f;
-			m_layers[0].draw();
-			break;
-
-		case MS_FADE_OUT_START:
-			cls.startmenu = curtime; //mxd. Sys_Milliseconds() -> curtime.
-			cls.m_menustate = MS_FADE_OUT_LOOP;
-			cls.m_menualpha = 1.0f;
-			m_layers[0].draw();
-			break;
-
-		case MS_FADE_OUT_LOOP:
-			cls.m_menualpha = 1.0f - MenuAlpha(cls.startmenu);
-			m_layers[0].draw();
-
-			if (cls.m_menualpha == 0.0f || quick_menus->value > 1.0f)
-				cls.m_menustate = (m_menudepth > 0 ? MS_FADE_IN_START : MS_ZOOM_OUT_START);
-			break;
-
-		case MS_ZOOM_IN_START:
-			cls.startmenuzoom = curtime; //mxd. Sys_Milliseconds() -> curtime.
-			m_layers[0].draw = m_drawfunc;
-			m_menu_side = ((m_menudepth & 1) == 0);
-			m_keyfunc2 = m_keyfunc;
-			cls.m_menuscale = 0.0f;
-			cls.m_menualpha = 0.0f;
-
-			if ((int)quick_menus->value)
-				cls.m_menustate = MS_FADE_IN_START;
-			else
-				cls.m_menustate = MS_ZOOM_IN_LOOP;
-			break;
-
-		case MS_ZOOM_OUT_START:
-			m_entersound = true;
-			cls.startmenuzoom = curtime; //mxd. Sys_Milliseconds() -> curtime.
-			cls.m_menuscale = 1.0f;
-			m_layers[0].draw();
-
-			if ((int)quick_menus->value)
-			{
-				cls.m_menustate = MS_FADE_IN_START;
-				M_ForceMenuOff();
-			}
-			else
-			{
-				cls.m_menustate = MS_ZOOM_OUT_LOOP;
-			}
-			break;
-
-		case MS_ZOOM_IN_LOOP:
-			cls.m_menuscale = MenuAlpha(cls.startmenuzoom);
-			m_layers[0].draw();
-
-			if (cls.m_menuscale == 1.0f)
-				cls.m_menustate = MS_FADE_IN_START;
-			break;
-
-		case MS_ZOOM_OUT_LOOP:
-			cls.m_menuscale = 1.0f - MenuAlpha(cls.startmenuzoom);
-			m_layers[0].draw();
-
-			if (cls.m_menuscale == 0.0f)
-				M_ForceMenuOff();
-			break;
-
-		default: //mxd. Added default case.
-			Sys_Error("Unexpected menu state %i!", cls.m_menustate);
+		m_entersound = true;
+		M_ForceMenuOff();
+		return;
 	}
+
+	m_entersound = false;
+	m_menu_side = ((m_menudepth & 1) == 0);
+	m_keyfunc2 = m_keyfunc;
+	cls.m_menustate = MS_OPENED;
+	cls.m_menuscale = 1.0f;
+	cls.m_menualpha = 1.0f;
+	m_drawfunc();
 }
 
 void M_Keydown(const int key)

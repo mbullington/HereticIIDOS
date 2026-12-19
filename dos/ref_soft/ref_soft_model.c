@@ -1,6 +1,7 @@
 #include "ref_soft_local.h"
 #include "Reference.h"
 #include "q_Surface.h"
+#include "player_frame_map.h"
 
 #include <float.h>
 #include <limits.h>
@@ -18,10 +19,6 @@
 static sw_model_t sw_models[SW_MAX_MODELS];
 static int sw_num_models;
 static sw_bsp_t *sw_world_bsp;
-
-static const char *const sw_player_frame_names[] = {
-#include "ref_soft_player_frames.inc"
-};
 
 static qboolean lump_valid(const dheader_t *header, const int file_length, const int lump_index,
 	const size_t element_size, const qboolean allow_empty)
@@ -667,44 +664,17 @@ static sw_model_t *find_model(const char *name)
 	return NULL;
 }
 
-static qboolean flex_frame_name_equal(const sw_flex_frame_t *frame, const char *name)
-{
-	char frame_name[sizeof(frame->name) + 1];
-	memcpy(frame_name, frame->name, sizeof(frame->name));
-	frame_name[sizeof(frame->name)] = '\0';
-	return Q_stricmp(frame_name, name) == 0;
-}
-
 static qboolean build_player_frame_remap(const sw_flex_t *flex, unsigned short **remap_out,
 	int *remap_count_out, int *matched_out)
 {
-	const int remap_count = (int)(sizeof(sw_player_frame_names) / sizeof(sw_player_frame_names[0]));
+	const int remap_count = PLAYER_FRAME_COUNT;
 	unsigned short *remap = malloc((size_t)remap_count * sizeof(*remap));
 	if (remap == NULL)
 		return false;
 
-	int fallback = 0;
-	for (int physical = 0; physical < flex->header.num_frames; ++physical)
-		if (flex_frame_name_equal(&flex->frames[physical], "breath1"))
-		{
-			fallback = physical;
-			break;
-		}
-
-	int matched = 0;
-	for (int logical = 0; logical < remap_count; ++logical)
-	{
-		remap[logical] = (unsigned short)fallback;
-		for (int physical = 0; physical < flex->header.num_frames; ++physical)
-			if (flex_frame_name_equal(&flex->frames[physical], sw_player_frame_names[logical]))
-			{
-				remap[logical] = (unsigned short)physical;
-				++matched;
-				break;
-			}
-	}
-
-	if (matched * 10 < remap_count * 9)
+	const int matched = Player_BuildFrameMap(remap, flex->frames, flex->header.num_frames,
+		sizeof(*flex->frames), offsetof(sw_flex_frame_t, name));
+	if (matched == 0)
 	{
 		free(remap);
 		return false;
@@ -935,23 +905,8 @@ struct model_s *SW_RegisterModel(const char *name)
 		return load_book(name);
 	if (extension != NULL && Q_stricmp(extension, ".fm") == 0)
 	{
-		// Remaster-layout requests that exist in the original H2 paks only under
-		// the retail layout. Paks are read-only, so aliasing is the mechanism.
-		static const struct {
-			const char *requested;
-			const char *alias;
-		} k_model_aliases[] = {
-			{ "players/male/tris.fm", "models/player/elf/tris.fm" },
-		};
-		const char *load_name = name;
-		qboolean retail_player_alias = false;
-		for (size_t i = 0; i < sizeof(k_model_aliases) / sizeof(k_model_aliases[0]); ++i)
-			if (Q_stricmp(name, k_model_aliases[i].requested) == 0)
-			{
-				load_name = k_model_aliases[i].alias;
-				retail_player_alias = true;
-				break;
-			}
+		const char *load_name = Q_stricmp(name, "players/male/tris.fm") == 0
+			? "models/player/elf/tris.fm" : name;
 		sw_flex_t *flex = SW_LoadFlexFile(load_name, true);
 		if (flex == NULL)
 			return NULL;
@@ -964,7 +919,7 @@ struct model_s *SW_RegisterModel(const char *name)
 		model->kind = SW_MODEL_FLEX;
 		model->flex = flex;
 		model->num_frames = flex->header.num_frames;
-		if (retail_player_alias)
+		if (Q_stricmp(load_name, "models/player/elf/tris.fm") == 0)
 		{
 			int matched;
 			if (!build_player_frame_remap(flex, &model->frame_remap, &model->frame_remap_count, &matched))

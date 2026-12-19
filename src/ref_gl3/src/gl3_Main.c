@@ -11,7 +11,6 @@
 #include "gl3_Light.h"
 #include "gl3_Misc.h"
 #include "gl3_SDL.h"
-#include "gl3_Shadow.h"
 #include "gl3_Shaders.h"
 #include "gl3_Sky.h"
 #include "gl3_Sprite.h"
@@ -106,18 +105,7 @@ static cvar_t* r_fog_underwater_color_a;
 static cvar_t* r_underwater_color;
 cvar_t* r_frameswap;
 cvar_t* r_references;
-static cvar_t* r_hdr_exposure;
-static cvar_t* r_bloom;
-static cvar_t* r_bloom_threshold;
-static cvar_t* r_bloom_strength;
 static cvar_t* r_ssao;
-static cvar_t* r_ssao_radius;
-static cvar_t* r_ssao_bias;
-static cvar_t* r_ssao_strength;
-static cvar_t* r_shadows;
-cvar_t* r_reflections;
-cvar_t* r_hd_textures;
-cvar_t* r_antialiasing;
 
 cvar_t* gl_noartifacts;
 
@@ -281,18 +269,7 @@ static void R_Register(void)
 	r_underwater_color = ri.Cvar_Get("r_underwater_color", "0x70c06000", 0);
 	r_frameswap = ri.Cvar_Get("r_frameswap", "1.0", 0);
 	r_references = ri.Cvar_Get("r_references", "1.0", 0);
-	r_hdr_exposure    = ri.Cvar_Get("r_hdr_exposure",    "1.0", CVAR_ARCHIVE);
-	r_bloom           = ri.Cvar_Get("r_bloom",           "1",   CVAR_ARCHIVE);
-	r_bloom_threshold = ri.Cvar_Get("r_bloom_threshold", "0.9", CVAR_ARCHIVE);  // Higher = less bloom
-	r_bloom_strength  = ri.Cvar_Get("r_bloom_strength",  "0.25", CVAR_ARCHIVE); // Reduced from 0.5
-	r_ssao            = ri.Cvar_Get("r_ssao",            "1",   CVAR_ARCHIVE);
-	r_ssao_radius     = ri.Cvar_Get("r_ssao_radius",     "16.0",CVAR_ARCHIVE);
-	r_ssao_bias       = ri.Cvar_Get("r_ssao_bias",       "0.5", CVAR_ARCHIVE);
-	r_ssao_strength   = ri.Cvar_Get("r_ssao_strength",   "1.0", CVAR_ARCHIVE);
-	r_shadows         = ri.Cvar_Get("r_shadows",         "1",   CVAR_ARCHIVE);
-	r_reflections     = ri.Cvar_Get("r_reflections",     "1",   CVAR_ARCHIVE);
-	r_hd_textures     = ri.Cvar_Get("r_hd_textures",     "1",   CVAR_ARCHIVE);
-	r_antialiasing    = ri.Cvar_Get("r_antialiasing",    "0",   CVAR_ARCHIVE);
+	r_ssao = ri.Cvar_Get("r_ssao", "0", CVAR_ARCHIVE);
 
 	gl_noartifacts = ri.Cvar_Get("gl_noartifacts", "0", 0);
 
@@ -454,9 +431,7 @@ static qboolean RI_Init(void)
 	}
 
 	GL3_InitFBO(viddef.width, viddef.height);
-	GL3_InitBloom(viddef.width, viddef.height);
 	GL3_InitSSAO(viddef.width, viddef.height);
-	GL3_InitReflect(viddef.width, viddef.height);
 
 	// Initialize job system for multithreading.
 	GL3_InitJobs(0);
@@ -465,7 +440,6 @@ static qboolean RI_Init(void)
 	R_InitImages();
 	Mod_Init();
 	Draw_InitLocal();
-	R_InitShadows();
 
 	const GLenum err = glGetError();
 	if (err != GL_NO_ERROR)
@@ -488,10 +462,7 @@ static void RI_Shutdown(void)
 
 	Mod_FreeAll();
 	R_ShutdownImages();
-	R_ShutdownShadows();
-	GL3_ShutdownReflect();
 	GL3_ShutdownSSAO();
-	GL3_ShutdownBloom();
 	GL3_ShutdownFBO();
 	GL3_ShutdownShaders();
 	GL3_ShutdownJobs();
@@ -502,13 +473,6 @@ static void RI_Shutdown(void)
 
 static void RI_BeginFrame(const float camera_separation)
 {
-	// Toggle HD textures on the fly (must run before gamma/texture refresh so is_hd flags are up-to-date).
-	if (r_hd_textures->modified)
-	{
-		R_HDTextureToggle();
-		r_hd_textures->modified = false;
-	}
-
 	// Changed.
 	if (vid_gamma->modified || vid_brightness->modified || vid_contrast->modified)
 	{
@@ -706,80 +670,6 @@ static void R_DrawEntitiesOnList(void)
 				break;
 		}
 	}
-}
-
-static void R_RenderReflection(const float water_z)
-{
-	if (!(int)r_reflections->value || gl3state.fboReflect == 0)
-		return;
-	if (r_worldmodel == NULL || (r_newrefdef.rdflags & RDF_NOWORLDMODEL))
-		return;
-
-	// Save main-frame state.
-	const refdef_t saved_refdef = r_newrefdef;
-	vec3_t saved_vpn, saved_vright, saved_vup;
-	VectorCopy(vpn, saved_vpn);
-	VectorCopy(vright, saved_vright);
-	VectorCopy(vup, saved_vup);
-	cplane_t saved_frustum[4];
-	memcpy(saved_frustum, frustum, sizeof(frustum));
-	const int saved_viewcluster  = r_viewcluster;
-	const int saved_viewcluster2 = r_viewcluster2;
-	msurface_t* const saved_alpha = R_GetAlphaSurfaces();
-	R_SetAlphaSurfaces(NULL);
-
-	// Build reflected refdef: flip camera Z across water plane, negate pitch+roll.
-	r_newrefdef.vieworg[2] = 2.0f * water_z - r_newrefdef.vieworg[2];
-	r_newrefdef.viewangles[0] = -r_newrefdef.viewangles[0];
-	r_newrefdef.viewangles[2] = -r_newrefdef.viewangles[2];
-	VectorCopy(r_newrefdef.vieworg, r_origin);
-	AngleVectors(r_newrefdef.viewangles, vpn, vright, vup);
-	R_SetFrustum();
-
-	// Render reflected scene into fboReflect.
-	glBindFramebuffer(GL_FRAMEBUFFER, gl3state.fboReflect);
-	glViewport(0, 0, gl3state.reflect_width, gl3state.reflect_height);
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-	glCullFace(GL_BACK);
-
-	const float aspect = (float)r_newrefdef.width / (float)r_newrefdef.height;
-	GL3_UpdateProjection3D(r_newrefdef.fov_y, aspect, 1.0f, r_farclipdist->value);
-	R_Mat4x4_Identity(r_world_matrix);
-	R_Mat4x4_Rotate(r_world_matrix, -90.0f, 1.0f, 0.0f, 0.0f);
-	R_Mat4x4_Rotate(r_world_matrix,  90.0f, 0.0f, 0.0f, 1.0f);
-	R_Mat4x4_Rotate(r_world_matrix, -r_newrefdef.viewangles[2], 1.0f, 0.0f, 0.0f);
-	R_Mat4x4_Rotate(r_world_matrix, -r_newrefdef.viewangles[0], 0.0f, 1.0f, 0.0f);
-	R_Mat4x4_Rotate(r_world_matrix, -r_newrefdef.viewangles[1], 0.0f, 0.0f, 1.0f);
-	R_Mat4x4_Translate(r_world_matrix, -r_newrefdef.vieworg[0], -r_newrefdef.vieworg[1], -r_newrefdef.vieworg[2]);
-	GL3_UpdateModelview3D(r_world_matrix);
-
-	R_SetReflectionPass(true);
-	R_MarkLeaves();
-	R_ResetBmodelTransforms();
-	R_DrawWorld();
-	R_SetReflectionPass(false);
-
-	// Discard alpha surfaces accumulated during reflection.
-	R_SetAlphaSurfaces(NULL);
-
-	// Restore main FBO and state.
-	glBindFramebuffer(GL_FRAMEBUFFER, gl3state.fbo3D != 0 ? gl3state.fbo3D : 0);
-
-	r_newrefdef = saved_refdef;
-	VectorCopy(r_newrefdef.vieworg, r_origin);
-	VectorCopy(saved_vpn, vpn);
-	VectorCopy(saved_vright, vright);
-	VectorCopy(saved_vup, vup);
-	memcpy(frustum, saved_frustum, sizeof(frustum));
-	r_viewcluster  = saved_viewcluster;
-	r_viewcluster2 = saved_viewcluster2;
-	r_oldviewcluster  = -1;
-	r_oldviewcluster2 = -1;
-	R_SetAlphaSurfaces(saved_alpha);
-
-	// Re-mark leaves and restore 3D matrices/viewport for main camera.
-	R_MarkLeaves();
-	R_SetupGL3D();
 }
 
 static const GLfloat particle_st_coords[NUM_PARTICLE_TYPES][4] =
@@ -1095,16 +985,8 @@ static void R_RenderView(const refdef_t* fd)
 	GL3_UpdateDlights();
 	R_MarkLeaves();
 
-	{
-		float water_z;
-		if (R_GetLastWaterPlaneZ(&water_z))
-			R_RenderReflection(water_z);
-	}
-
 	R_ResetBmodelTransforms();
 	R_DrawWorld();
-	if ((int)r_shadows->value && (int)r_drawentities->value)
-		R_DrawEntityShadows();
 	R_DrawEntitiesOnList();
 	R_RenderDlights();
 
@@ -1152,14 +1034,10 @@ static int RI_RenderFrame(const refdef_t* fd)
 		if (gl3state.fbo3D != 0)
 		{
 			glBindFramebuffer(GL_FRAMEBUFFER, 0);
-			const float bloom_strength = ((int)r_bloom->value != 0 && gl3state.fboBloomPingPong[1] != 0)
-				? r_bloom_strength->value : 0.0f;
-			const float ao_strength = ((int)r_ssao->value != 0 && gl3state.fboTexSSAOBlur != 0)
-				? r_ssao_strength->value : 0.0f;
-			if (ao_strength > 0.0f)
-				GL3_RenderSSAO(r_ssao_radius->value, r_ssao_bias->value);
-			GL3_RenderBloom(r_bloom_threshold->value, bloom_strength);
-			GL3_CompositeHDR(viddef.width, viddef.height, r_hdr_exposure->value, bloom_strength, ao_strength);
+			const qboolean ao = r_ssao->value != 0.0f && gl3state.fboTexSSAOBlur != 0;
+			if (ao)
+				GL3_RenderSSAO(6.0f, 0.5f);
+			GL3_CompositeHDR(viddef.width, viddef.height, ao ? 0.2f : 0.0f);
 		}
 
 		R_SetupGL2D();

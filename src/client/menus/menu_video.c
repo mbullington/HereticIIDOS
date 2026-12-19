@@ -18,15 +18,11 @@ cvar_t* m_item_brightness;
 cvar_t* m_item_contrast;
 cvar_t* m_item_minlight; // YQ2
 cvar_t* m_item_detail;
-cvar_t* m_item_hd_mode;
-cvar_t* m_item_antialiasing;
 
 static float m_gamma;
 static float m_brightness;
 static float m_contrast;
 static float m_minlight; //mxd. gl_minlight when entering menu.
-static float m_hd_mode; //mxd. r_hd_textures when entering menu.
-static float m_antialiasing; //mxd. r_antialiasing when entering menu.
 
 static menuframework_t s_video_menu;
 
@@ -38,13 +34,14 @@ static menuslider_t s_brightness_slider;
 static menuslider_t s_contrast_slider;
 static menuslider_t s_minlight_slider; // YQ2
 static menuslider_t s_detail_slider;
-static menulist_t s_hd_mode_list;
-static menulist_t s_antialiasing_list;
+#ifndef H2_DOS
+static menulist_t s_ssao_list;
+#endif
 
 static const char* ref_list_titles[MAX_REFLIBS];
 static int initial_reflib_index; // vid_ref index when entering menu.
 
-#define MAX_DISPLAYED_VIDMODES	64 //mxd. This is kinda ugly, since vid_modes array itself is dynamically allocated... 
+#define MAX_DISPLAYED_VIDMODES	64 //mxd. This is kinda ugly, since vid_modes array itself is dynamically allocated...
 static const char* vid_mode_titles[MAX_DISPLAYED_VIDMODES];
 static int initial_vid_mode; // vid_mode when entering menu.
 
@@ -87,17 +84,12 @@ static void UpdateDetailFunc(void* self) // H2
 	Cvar_SetValue("r_detail", slider->curvalue);
 }
 
-static void UpdateHDModeFunc(void* self)
+#ifndef H2_DOS
+static void UpdateSSAOFunc(void* self)
 {
-	Cvar_SetValue("r_hd_textures", (float)s_hd_mode_list.curvalue);
-	vid_restart_required = true;
+	Cvar_SetValue("r_ssao", (float)s_ssao_list.curvalue);
 }
-
-static void UpdateAntiAliasingFunc(void* self)
-{
-	Cvar_SetValue("r_antialiasing", (float)s_antialiasing_list.curvalue);
-	vid_restart_required = true;
-}
+#endif
 
 static void ApplyChanges(const qboolean close_menu) //mxd. +close_menu arg.
 {
@@ -168,7 +160,6 @@ static void VID_MenuInit(void)
 {
 	static const char* target_fps_names[] = { "30", "60", "90", "120", "144", "240", NULL }; //mxd
 	static const int target_fps_values[] = { 30, 60, 90, 120, 144, 240 };
-	static const char* antialiasing_names[] = { "Off", "MSAA", "FXAA", NULL };
 
 	static char name_driver[MAX_QPATH];
 	static char name_vidmode[MAX_QPATH];
@@ -178,8 +169,6 @@ static void VID_MenuInit(void)
 	static char name_contrast[MAX_QPATH];
 	static char name_minlight[MAX_QPATH]; // YQ2
 	static char name_detail[MAX_QPATH];
-	static char name_hd_mode[MAX_QPATH];
-	static char name_antialiasing[MAX_QPATH];
 
 	VID_PreMenuInit();
 
@@ -187,37 +176,23 @@ static void VID_MenuInit(void)
 	m_brightness = Cvar_VariableValue("vid_brightness");
 	m_contrast = Cvar_VariableValue("vid_contrast");
 	m_minlight = Cvar_VariableValue("gl_minlight"); // YQ2
-	m_hd_mode = Cvar_VariableValue("r_hd_textures");
-	m_antialiasing = Cvar_VariableValue("r_antialiasing");
 
 	s_video_menu.nitems = 0;
 
 	Cvar_SetValue("r_detail", Clamp(m_r_detail->value, 0.0f, 3.0f));
 	Cvar_SetValue("gl_minlight", Clamp(m_gl_minlight->value, 0.0f, 32.0f)); //mxd
 	Cvar_SetValue("vid_maxfps", Clamp(vid_maxfps->value, 30.0f, 240.0f)); //mxd
-	Cvar_SetValue("r_antialiasing", Clamp(Cvar_VariableValue("r_antialiasing"), 0.0f, 2.0f));
 
-	Com_sprintf(name_hd_mode, sizeof(name_hd_mode), "\x02%s", m_item_hd_mode->string);
-	s_hd_mode_list.generic.type = MTYPE_SPINCONTROL;
-	s_hd_mode_list.generic.x = 0;
-	s_hd_mode_list.generic.y = 0;
-	s_hd_mode_list.generic.name = name_hd_mode;
-	s_hd_mode_list.generic.width = re.BF_Strlen(name_hd_mode);
-	s_hd_mode_list.generic.flags = QMF_SINGLELINE;
-	s_hd_mode_list.generic.callback = UpdateHDModeFunc;
-	s_hd_mode_list.curvalue = (int)(Cvar_VariableValue("r_hd_textures") != 0.0f);
-	s_hd_mode_list.itemnames = yes_no_names;
-
-	Com_sprintf(name_antialiasing, sizeof(name_antialiasing), "\x02%s", m_item_antialiasing->string);
-	s_antialiasing_list.generic.type = MTYPE_SPINCONTROL;
-	s_antialiasing_list.generic.x = 0;
-	s_antialiasing_list.generic.y = 20;
-	s_antialiasing_list.generic.name = name_antialiasing;
-	s_antialiasing_list.generic.width = re.BF_Strlen(name_antialiasing);
-	s_antialiasing_list.generic.flags = QMF_SINGLELINE;
-	s_antialiasing_list.generic.callback = UpdateAntiAliasingFunc;
-	s_antialiasing_list.curvalue = (int)Cvar_VariableValue("r_antialiasing");
-	s_antialiasing_list.itemnames = antialiasing_names;
+#ifndef H2_DOS
+	s_ssao_list.generic.type = MTYPE_SPINCONTROL;
+	s_ssao_list.generic.y = 40;
+	s_ssao_list.generic.name = "\x02" "Ambient Occlusion";
+	s_ssao_list.generic.width = re.BF_Strlen(s_ssao_list.generic.name);
+	s_ssao_list.generic.flags = QMF_SINGLELINE;
+	s_ssao_list.generic.callback = UpdateSSAOFunc;
+	s_ssao_list.curvalue = (Cvar_VariableValue("r_ssao") != 0.0f);
+	s_ssao_list.itemnames = yes_no_names;
+#endif
 
 	Com_sprintf(name_driver, sizeof(name_driver), "\x02%s", m_item_driver->string);
 	s_ref_list.generic.type = MTYPE_SPINCONTROL;
@@ -319,8 +294,9 @@ static void VID_MenuInit(void)
 	s_detail_slider.maxvalue = 3.0f;
 	s_detail_slider.curvalue = m_r_detail->value; //mxd. Original version used Cvar_VariableValue("r_detail") here.
 
-	Menu_AddItem(&s_video_menu, &s_hd_mode_list);
-	Menu_AddItem(&s_video_menu, &s_antialiasing_list);
+#ifndef H2_DOS
+	Menu_AddItem(&s_video_menu, &s_ssao_list);
+#endif
 	Menu_AddItem(&s_video_menu, &s_mode_list);
 	Menu_AddItem(&s_video_menu, &s_target_fps_list); //mxd
 	Menu_AddItem(&s_video_menu, &s_gamma_slider);

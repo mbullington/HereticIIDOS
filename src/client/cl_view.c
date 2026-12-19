@@ -74,12 +74,11 @@ void CL_PrepRefresh(void)
 
 	for (int i = 1; i < MAX_MODELS && cl.configstrings[CS_MODELS + i][0] != 0; i++)
 	{
-		const char* name = cl.configstrings[CS_MODELS + i]; //YQ2. 'char name[MAX_QPATH]' in Q2/H2. 
+		const char* name = cl.configstrings[CS_MODELS + i]; //YQ2. 'char name[MAX_QPATH]' in Q2/H2.
 
 		cl.model_draw[i] = re.RegisterModel(cl.configstrings[CS_MODELS + i]);
 		cl.model_clip[i] = ((name[0] == '*') ? CM_InlineModel(cl.configstrings[CS_MODELS + i]) : NULL);
 
-		//mxd. Update loading screen periodically to keep starfield animating.
 		if ((i & 15) == 0)
 			SCR_UpdateLoadingScreen();
 	}
@@ -91,7 +90,6 @@ void CL_PrepRefresh(void)
 	{
 		cl.image_precache[i] = re.RegisterPic(cl.configstrings[CS_IMAGES + i]);
 
-		//mxd. Update loading screen periodically to keep starfield animating.
 		if ((i & 31) == 0)
 			SCR_UpdateLoadingScreen();
 	}
@@ -107,7 +105,7 @@ void CL_PrepRefresh(void)
 
 	// Set sky textures and speed.
 	Com_Printf("sky\r");
-	SCR_UpdateLoadingScreen(); //mxd. Keep starfield animating.
+	SCR_UpdateLoadingScreen();
 
 	const float rotate = (float)strtod(cl.configstrings[CS_SKYROTATE], NULL); //mxd. atof -> strtod
 	vec3_t axis;
@@ -121,7 +119,7 @@ void CL_PrepRefresh(void)
 	// Clear any lines of console text.
 	Con_ClearNotify();
 
-	SCR_UpdateLoadingScreen(); //mxd. Keep starfield animating.
+	SCR_UpdateLoadingScreen();
 	cl.refresh_prepped = true;
 	cl.force_refdef = true; // Make sure we have a valid refdef.
 
@@ -211,7 +209,7 @@ void V_RenderView(const float stereo_separation)
 
 	cl.refdef.width = scr_vrect.width;
 	cl.refdef.height = scr_vrect.height;
-	
+
 	CalcFov((float)scr_vrect.width, (float)scr_vrect.height);
 
 	if (!CL_PAUSED)
@@ -251,7 +249,7 @@ void V_RenderView(const float stereo_separation)
 	cl.refdef.lightstyles = cls.r_lightstyles;
 
 	cl.refdef.rdflags = cl.frame.playerstate.rdflags;
-	
+
 	// Sort entities for better cache locality
 	qsort(cls.r_entities, cls.r_numentities, sizeof(cls.r_entities[0]), entitycmpfnc);
 	qsort(cl.refdef.alpha_entities, cl.refdef.num_alpha_entities, sizeof(cl.refdef.alpha_entities[0]), alphaentitycmpfnc); // H2

@@ -162,11 +162,7 @@ static qboolean Sys_GetAppBundleResourcesDir(char* buffer, const size_t len)
 	char data_file[MAX_OSPATH];
 	Com_sprintf(data_file, sizeof(data_file), "%s/base/Htic2-0.pak", resources);
 	if (!Sys_IsFile(data_file))
-	{
-		Com_sprintf(data_file, sizeof(data_file), "%s/base/base.pak", resources);
-		if (!Sys_IsFile(data_file))
-			return false;
-	}
+		return false;
 
 	strcpy_s(buffer, len, resources);
 	return true;

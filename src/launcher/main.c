@@ -1,5 +1,5 @@
 //
-// main.c -- Heretic2R launcher.
+// main.c -- HereticIIDOS launcher.
 //
 // Copyright 1998 Raven Software
 //

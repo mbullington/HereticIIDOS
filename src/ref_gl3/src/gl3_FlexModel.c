@@ -15,6 +15,7 @@
 #include "anormtab.h"
 #include "Hunk.h"
 #include "Vector.h"
+#include "player_frame_map.h"
 
 #pragma region ========================== FLEX MODEL LOADING ==========================
 
@@ -307,6 +308,7 @@ void Mod_LoadFlexModel(model_t* mod, void* buffer, int length)
     mod->type = mod_fmdl;
 
     fmdl_t* fmdl = Hunk_Alloc(sizeof(fmdl_t));
+	fmdl->player_frame_map = NULL;
     fmdl->skeletalType = SKEL_NULL;
     fmdl->referenceType = REF_NULL;
 
@@ -340,6 +342,13 @@ void Mod_LoadFlexModel(model_t* mod, void* buffer, int length)
     }
 
     assert(fmdl->frames != NULL);
+	if (Q_stricmp(mod->name, "models/player/elf/tris.fm") == 0)
+	{
+		fmdl->player_frame_map = Hunk_Alloc(PLAYER_FRAME_COUNT * sizeof(*fmdl->player_frame_map));
+		if (!Player_BuildFrameMap(fmdl->player_frame_map, fmdl->frames, fmdl->header.num_frames,
+			fmdl->header.framesize, offsetof(fmaliasframe_t, name)))
+			ri.Com_Error(ERR_DROP, "Incompatible retail player animation names in %s", mod->name);
+	}
 }
 
 void Mod_RegisterFlexModel(model_t* mod)
@@ -651,9 +660,29 @@ static void R_DrawFlexFrameLerp(const fmdl_t* fmdl, entity_t* e, vec3_t shadelig
     R_CleanupTransparency(e);
 }
 
+static int PlayerFrame(const unsigned short* map, const int frame)
+{
+	return (frame >= 0 && frame < PLAYER_FRAME_COUNT) ? map[frame] : 0;
+}
+
 void R_DrawFlexModel(entity_t* e)
 {
     const fmdl_t* fmdl = (fmdl_t*)(*e->model)->extradata;
+	const unsigned short* map = fmdl->player_frame_map;
+	entity_t retail;
+	if (map != NULL)
+	{
+		// Keep logical frames in the client's entity, including when a view is drawn twice.
+		retail = *e;
+		retail.frame = PlayerFrame(map, e->frame);
+		retail.oldframe = PlayerFrame(map, e->oldframe);
+		if (e->swapFrame != NO_SWAP_FRAME)
+		{
+			retail.swapFrame = PlayerFrame(map, e->swapFrame);
+			retail.oldSwapFrame = PlayerFrame(map, e->oldSwapFrame);
+		}
+		e = &retail;
+	}
 
     if (R_CullFlexModel(fmdl, e))
         return;

@@ -256,13 +256,13 @@ int FS_LoadFile(const char* path, void** buffer)
 
 		return -1;
 	}
- 
+
 	if (buffer == NULL)
 	{
 		fclose(file);
 		return len;
 	}
- 
+
 	byte* buf = Z_Malloc(len);
 	*buffer = buf;
 
@@ -419,21 +419,6 @@ static void FS_AddGameDirectory(char* dir)
 		strcpy_s(search->filename, sizeof(search->filename), dir); //mxd. strcpy -> strcpy_s
 		search->next = fs_searchpaths;
 		fs_searchpaths = search;
-	}
-
-	// Load base.pak if present.
-	{
-		char pakfile[MAX_OSPATH];
-		Com_sprintf(pakfile, sizeof(pakfile), "%s/base.pak", dir);
-
-		pack_t* pak = FS_LoadPackFile(pakfile);
-		if (pak != NULL)
-		{
-			searchpath_t* search = Z_Malloc(sizeof(searchpath_t));
-			search->pack = pak;
-			search->next = fs_searchpaths;
-			fs_searchpaths = search;
-		}
 	}
 
 	// Add any pak files in the format Htic2-0.pak .. Htic2-9.pak.
@@ -743,7 +728,7 @@ void FS_InitFilesystem(void)
 			Com_sprintf(buffer, sizeof(buffer), "%s", fs_basedir->string);
 		}
 
-		//mxd. Original logic gets userdir by subtracting BASEDIRNAME length from FS_Gamedir(), then appending "user" to it, which resulted in strange or incorrect userdir path for any mod... 
+		//mxd. Original logic gets userdir by subtracting BASEDIRNAME length from FS_Gamedir(), then appending "user" to it, which resulted in strange or incorrect userdir path for any mod...
 		char* gamedir = Cvar_VariableString("gamedir");
 		Com_sprintf(userdir, sizeof(userdir), "%s/%s", buffer, (*gamedir == 0 ? BASEDIRNAME : gamedir));
 

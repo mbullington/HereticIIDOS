@@ -143,7 +143,7 @@ static const char* fragmentSource3DLM =
 	"    if (FragColor.a < 0.01) discard;\n"
 	"}\n";
 
-// --- Post-process shader (HDR composite + exposure) ---
+// Scene composite: original fog and optional contact shading.
 // Vertex layout: vec2 pos (NDC) + vec2 texcoord = 4 floats per vertex.
 static const char* vertexSourcePost =
 	"#version 330 core\n"
@@ -159,11 +159,8 @@ static const char* fragmentSourcePost =
 	"#version 330 core\n"
 	"in vec2 vTexCoord;\n"
 	"uniform sampler2D uHDRBuffer;\n"
-	"uniform sampler2D uBloomBuffer;\n"
 	"uniform sampler2D uAOBuffer;\n"
 	"uniform sampler2D uDepthMap;\n"
-	"uniform float uExposure;\n"
-	"uniform float uBloomStrength;\n"
 	"uniform float uAOStrength;\n"
 	"uniform int  uFogEnabled;\n"
 	"uniform int  uFogMode;\n"
@@ -175,9 +172,8 @@ static const char* fragmentSourcePost =
 	"out vec4 FragColor;\n"
 	"void main() {\n"
 	"    vec3  hdr   = texture(uHDRBuffer,   vTexCoord).rgb;\n"
-	"    vec3  bloom = texture(uBloomBuffer, vTexCoord).rgb;\n"
-	"    float ao    = mix(1.0, texture(uAOBuffer, vTexCoord).r, uAOStrength);\n"
-	"    vec3  color = hdr * ao + bloom * uBloomStrength;\n"
+	"    float ao = uAOStrength > 0.0 ? mix(1.0, texture(uAOBuffer, vTexCoord).r, uAOStrength) : 1.0;\n"
+	"    vec3 color = hdr * ao;\n"
 	"    if (uFogEnabled != 0) {\n"
 	"        float depth_ndc = texture(uDepthMap, vTexCoord).r * 2.0 - 1.0;\n"
 	"        float near = uFogNearFar.x;\n"
@@ -194,42 +190,7 @@ static const char* fragmentSourcePost =
 	"        }\n"
 	"        color = mix(uFogColor, color, fogFactor);\n"
 	"    }\n"
-	"    FragColor = vec4(color * uExposure, 1.0);\n"
-	"}\n";
-
-// --- Bloom bright-pass extract shader ---
-// Outputs pixels whose perceived luminance exceeds uThreshold, scaled by a smooth knee.
-static const char* fragmentSourceBloomExtract =
-	"#version 330 core\n"
-	"in vec2 vTexCoord;\n"
-	"uniform sampler2D uHDRBuffer;\n"
-	"uniform float uThreshold;\n"
-	"out vec4 FragColor;\n"
-	"void main() {\n"
-	"    vec3  color      = texture(uHDRBuffer, vTexCoord).rgb;\n"
-	"    float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));\n"
-	"    float rcp        = 1.0 / max(1.0 - uThreshold, 0.0001);\n"
-	"    float weight     = clamp((brightness - uThreshold) * rcp, 0.0, 1.0);\n"
-	"    FragColor = vec4(color * weight, 1.0);\n"
-	"}\n";
-
-// --- Bloom separable Gaussian blur shader (9-tap, horizontal or vertical) ---
-static const char* fragmentSourceBloomBlur =
-	"#version 330 core\n"
-	"in vec2 vTexCoord;\n"
-	"uniform sampler2D uImage;\n"
-	"uniform bool      uHorizontal;\n"
-	"uniform vec2      uTexelSize;\n"
-	"out vec4 FragColor;\n"
-	"void main() {\n"
-	"    float weight[5] = float[](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);\n"
-	"    vec2 offset = uHorizontal ? vec2(uTexelSize.x, 0.0) : vec2(0.0, uTexelSize.y);\n"
-	"    vec3 result = texture(uImage, vTexCoord).rgb * weight[0];\n"
-	"    for (int i = 1; i < 5; i++) {\n"
-	"        result += texture(uImage, vTexCoord + offset * float(i)).rgb * weight[i];\n"
-	"        result += texture(uImage, vTexCoord - offset * float(i)).rgb * weight[i];\n"
-	"    }\n"
-	"    FragColor = vec4(result, 1.0);\n"
+	"    FragColor = vec4(color, 1.0);\n"
 	"}\n";
 
 // --- SSAO shader: reconstructs view-space position from depth and samples a hemisphere kernel ---
@@ -306,49 +267,6 @@ static const char* fragmentSourceSSAOBlur =
 	"        for (int y = 0; y < 4; y++)\n"
 	"            result += texture(uSSAOInput, vTexCoord + (vec2(float(x), float(y)) - 1.5) * uTexelSize).r;\n"
 	"    FragColor = result / 16.0;\n"
-	"}\n";
-
-// --- Water surface shader (9-float vertex layout: pos3+tc2+col4, adds projective reflection) ---
-static const char* vertexSourceWater =
-	"#version 330 core\n"
-	"layout(location = 0) in vec3 aPos;\n"
-	"layout(location = 1) in vec2 aTexCoord;\n"
-	"layout(location = 2) in vec4 aColor;\n"
-	"uniform mat4 uProjection;\n"
-	"uniform mat4 uModelview;\n"
-	"out vec2 vTexCoord;\n"
-	"out vec4 vColor;\n"
-	"out vec4 vClipPos;\n"
-	"void main() {\n"
-	"    vec4 viewPos = uModelview * vec4(aPos, 1.0);\n"
-	"    gl_Position = uProjection * viewPos;\n"
-	"    vClipPos    = gl_Position;\n"
-	"    vTexCoord   = aTexCoord;\n"
-	"    vColor      = aColor;\n"
-	"}\n";
-
-static const char* fragmentSourceWater =
-	"#version 330 core\n"
-	"in vec2 vTexCoord;\n"
-	"in vec4 vColor;\n"
-	"in vec4 vClipPos;\n"
-	"uniform sampler2D uTexture;\n"
-	"uniform sampler2D uReflectTex;\n"
-	"uniform vec4  uColor;\n"
-	"uniform float uReflectAmt;\n"
-	"uniform float uTime;\n"
-	"out vec4 FragColor;\n"
-	"void main() {\n"
-	"    vec4 waterColor = texture(uTexture, vTexCoord) * vColor * uColor;\n"
-	"    if (waterColor.a < 0.01) discard;\n"
-	"    float dx = sin(vTexCoord.y * 25.0 + uTime * 1.5) * 0.010\n"
-	"             + sin(vTexCoord.x * 17.0 + uTime * 2.3) * 0.006;\n"
-	"    float dy = cos(vTexCoord.x * 25.0 + uTime * 1.5) * 0.010\n"
-	"             + cos(vTexCoord.y * 17.0 + uTime * 2.3) * 0.006;\n"
-	"    vec2 screenUV = clamp(vClipPos.xy / vClipPos.w * 0.5 + 0.5 + vec2(dx, dy), 0.0, 1.0);\n"
-	"    vec3 reflectColor = texture(uReflectTex, screenUV).rgb;\n"
-	"    vec3 blended = mix(waterColor.rgb, reflectColor, uReflectAmt);\n"
-	"    FragColor = vec4(blended, waterColor.a);\n"
 	"}\n";
 
 static GLuint CompileShader(GLenum type, const char* source)
@@ -603,7 +521,6 @@ qboolean GL3_InitShaders(void)
 	}
 
 	gl3state.uniPost_hdrBuffer = glGetUniformLocation(gl3state.shaderPost, "uHDRBuffer");
-	gl3state.uniPost_exposure  = glGetUniformLocation(gl3state.shaderPost, "uExposure");
 
 	gl3state.uniPost_depthMap    = glGetUniformLocation(gl3state.shaderPost, "uDepthMap");
 	gl3state.uniPost_fogEnabled  = glGetUniformLocation(gl3state.shaderPost, "uFogEnabled");
@@ -616,7 +533,9 @@ qboolean GL3_InitShaders(void)
 
 	GL3_UseShader(gl3state.shaderPost);
 	glUniform1i(gl3state.uniPost_hdrBuffer, 0);
-	glUniform1f(gl3state.uniPost_exposure, 1.0f);
+	gl3state.uniPost_aoBuffer = glGetUniformLocation(gl3state.shaderPost, "uAOBuffer");
+	gl3state.uniPost_aoStrength = glGetUniformLocation(gl3state.shaderPost, "uAOStrength");
+	glUniform1i(gl3state.uniPost_aoBuffer, 2);
 	glUniform1i(gl3state.uniPost_depthMap, 3);
 	glUniform1i(gl3state.uniPost_fogEnabled, 0);
 
@@ -630,27 +549,6 @@ qboolean GL3_InitShaders(void)
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glBindTexture(GL_TEXTURE_2D, 0);
 	}
-
-	// --- Water surface shader ---
-	gl3state.shaderWater = CreateProgram(vertexSourceWater, fragmentSourceWater);
-	if (gl3state.shaderWater == 0)
-	{
-		ri.Con_Printf(PRINT_ALL, "GL3_InitShaders: failed to create water shader program\n");
-		return false;
-	}
-
-	gl3state.uniWater_projection = glGetUniformLocation(gl3state.shaderWater, "uProjection");
-	gl3state.uniWater_modelview  = glGetUniformLocation(gl3state.shaderWater, "uModelview");
-	gl3state.uniWater_color      = glGetUniformLocation(gl3state.shaderWater, "uColor");
-	gl3state.uniWater_reflectTex = glGetUniformLocation(gl3state.shaderWater, "uReflectTex");
-	gl3state.uniWater_reflectAmt = glGetUniformLocation(gl3state.shaderWater, "uReflectAmt");
-	gl3state.uniWater_time       = glGetUniformLocation(gl3state.shaderWater, "uTime");
-
-	GL3_UseShader(gl3state.shaderWater);
-	glUniform1i(gl3state.uniWater_reflectTex, 1);      // TMU1: reflection texture.
-	glUniform4f(gl3state.uniWater_color, 1.0f, 1.0f, 1.0f, 1.0f);
-	glUniform1f(gl3state.uniWater_reflectAmt, 0.35f);
-	glUniform1f(gl3state.uniWater_time, 0.0f);
 
 	ri.Con_Printf(PRINT_ALL, "GL3 shaders initialized.\n");
 
@@ -677,7 +575,6 @@ void GL3_ShutdownShaders(void)
 	if (gl3state.shader3DLightmap != 0) { glDeleteProgram(gl3state.shader3DLightmap); gl3state.shader3DLightmap = 0; }
 
 	if (gl3state.shaderPost != 0) { glDeleteProgram(gl3state.shaderPost); gl3state.shaderPost = 0; }
-	if (gl3state.shaderWater != 0) { glDeleteProgram(gl3state.shaderWater); gl3state.shaderWater = 0; }
 
 	if (gl3state.whiteTexture != 0) { glDeleteTextures(1, &gl3state.whiteTexture); gl3state.whiteTexture = 0; }
 
@@ -729,12 +626,6 @@ void GL3_UpdateProjection3D(const float fov_y, const float aspect, const float z
 	GL3_UseShader(gl3state.shader3DLightmap);
 	glUniformMatrix4fv(gl3state.uni3DLM_projection, 1, GL_FALSE, proj);
 
-	if (gl3state.shaderWater != 0)
-	{
-		GL3_UseShader(gl3state.shaderWater);
-		glUniformMatrix4fv(gl3state.uniWater_projection, 1, GL_FALSE, proj);
-	}
-
 	// Store projection matrix for software queries.
 	memcpy(r_projection_matrix, proj, sizeof(proj));
 
@@ -756,11 +647,6 @@ void GL3_UpdateModelview3D(const float* matrix4x4)
 	GL3_UseShader(gl3state.shader3DLightmap);
 	glUniformMatrix4fv(gl3state.uni3DLM_modelview, 1, GL_FALSE, matrix4x4);
 
-	if (gl3state.shaderWater != 0)
-	{
-		GL3_UseShader(gl3state.shaderWater);
-		glUniformMatrix4fv(gl3state.uniWater_modelview, 1, GL_FALSE, matrix4x4);
-	}
 }
 
 void GL3_UpdateModelviewLM(const float* matrix4x4)
@@ -780,11 +666,6 @@ void GL3_Set3DColor(const float r, const float g, const float b, const float a)
 	GL3_UseShader(gl3state.shader3D);
 	glUniform4f(gl3state.uni3D_color, r, g, b, a);
 
-	if (gl3state.shaderWater != 0)
-	{
-		GL3_UseShader(gl3state.shaderWater);
-		glUniform4f(gl3state.uniWater_color, r, g, b, a);
-	}
 }
 
 // ============================================================
@@ -811,33 +692,12 @@ void GL3_Draw3DPoly(const GLenum mode, const float* verts, const int numverts)
 	glDrawArrays(mode, 0, numverts);
 }
 
-// Draw a water polygon using shaderWater (same 9 floats/vert as GL3_Draw3DPoly).
-// Binds the reflection texture to TMU1; TMU0 must already be bound to the water diffuse.
-void GL3_DrawWaterPoly(const GLenum mode, const float* verts, const int numverts)
-{
-	GL3_UseShader(gl3state.shaderWater);
-
-	// Update per-draw time uniform for animated distortion.
-	glUniform1f(gl3state.uniWater_time, r_newrefdef.time);
-
-	// Bind the reflection texture to TMU1 without disturbing the cached TMU0 state.
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, gl3state.fboTexReflect);
-	glActiveTexture(GL_TEXTURE0);
-
-	glBindVertexArray(gl3state.vao3D);
-	glBindBuffer(GL_ARRAY_BUFFER, gl3state.vbo3D);
-	glBufferData(GL_ARRAY_BUFFER, numverts * 9 * sizeof(float), verts, GL_STREAM_DRAW);
-	glDrawArrays(mode, 0, numverts);
-}
-
 // ============================================================
 // Fog configuration helpers.
 // ============================================================
 
 void GL3_SetFog(const int enabled, const int mode, const float r, const float g, const float b, const float density, const float start, const float end)
 {
-	// Update post-process shader fog uniforms (depth-based fog applied after bloom).
 	GL3_UseShader(gl3state.shaderPost);
 	glUniform1i(gl3state.uniPost_fogEnabled, enabled);
 	if (enabled)
@@ -875,7 +735,7 @@ qboolean GL3_InitFBO(const int width, const int height)
 
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl3state.fboTex3D, 0);
 
-	// Depth-stencil texture (depth samplable by SSAO shader, stencil used by shadow system).
+	// Depth is sampled by fog and optional SSAO.
 	glGenTextures(1, &gl3state.fboDepth3D);
 	glBindTexture(GL_TEXTURE_2D, gl3state.fboDepth3D);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
@@ -915,171 +775,7 @@ void GL3_ShutdownFBO(void)
 	gl3state.fbo_height = 0;
 }
 
-// ============================================================
-// Reflection FBO management.
-// ============================================================
-
-qboolean GL3_InitReflect(const int width, const int height)
-{
-	gl3state.reflect_width  = (width  > 1) ? width  / 2 : 1;
-	gl3state.reflect_height = (height > 1) ? height / 2 : 1;
-
-	// RGBA16F color texture (sampled by the water shader).
-	glGenTextures(1, &gl3state.fboTexReflect);
-	glBindTexture(GL_TEXTURE_2D, gl3state.fboTexReflect);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, gl3state.reflect_width, gl3state.reflect_height, 0, GL_RGBA, GL_FLOAT, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glBindTexture(GL_TEXTURE_2D, 0);
-
-	// Depth renderbuffer (not sampled; only needed for depth testing during reflection render).
-	glGenRenderbuffers(1, &gl3state.rboReflectDepth);
-	glBindRenderbuffer(GL_RENDERBUFFER, gl3state.rboReflectDepth);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gl3state.reflect_width, gl3state.reflect_height);
-	glBindRenderbuffer(GL_RENDERBUFFER, 0);
-
-	glGenFramebuffers(1, &gl3state.fboReflect);
-	glBindFramebuffer(GL_FRAMEBUFFER, gl3state.fboReflect);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gl3state.fboTexReflect, 0);
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, gl3state.rboReflectDepth);
-
-	const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-	if (status != GL_FRAMEBUFFER_COMPLETE)
-	{
-		ri.Con_Printf(PRINT_ALL, "GL3_InitReflect: framebuffer incomplete (status 0x%x)\n", (unsigned)status);
-		GL3_ShutdownReflect();
-		return false;
-	}
-
-	ri.Con_Printf(PRINT_ALL, "GL3 reflection FBO initialized (%dx%d RGBA16F).\n", gl3state.reflect_width, gl3state.reflect_height);
-	return true;
-}
-
-void GL3_ShutdownReflect(void)
-{
-	if (gl3state.fboTexReflect   != 0) { glDeleteTextures(1,      &gl3state.fboTexReflect);   gl3state.fboTexReflect   = 0; }
-	if (gl3state.rboReflectDepth != 0) { glDeleteRenderbuffers(1, &gl3state.rboReflectDepth); gl3state.rboReflectDepth = 0; }
-	if (gl3state.fboReflect      != 0) { glDeleteFramebuffers(1,  &gl3state.fboReflect);      gl3state.fboReflect      = 0; }
-
-	gl3state.reflect_width  = 0;
-	gl3state.reflect_height = 0;
-}
-
-// ============================================================
-// Bloom FBO + shader management.
-// ============================================================
-
-// Creates a single-color-attachment framebuffer with a GL_RGB16F texture (no depth).
-// Returns false on failure; on failure the partially-created resources are left for GL3_ShutdownBloom to clean up.
-static qboolean CreateBloomFBO(GLuint* out_fbo, GLuint* out_tex, const int w, const int h)
-{
-	glGenTextures(1, out_tex);
-	glBindTexture(GL_TEXTURE_2D, *out_tex);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, w, h, 0, GL_RGB, GL_FLOAT, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glBindTexture(GL_TEXTURE_2D, 0);
-
-	glGenFramebuffers(1, out_fbo);
-	glBindFramebuffer(GL_FRAMEBUFFER, *out_fbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *out_tex, 0);
-
-	const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-	if (status != GL_FRAMEBUFFER_COMPLETE)
-	{
-		ri.Con_Printf(PRINT_ALL, "GL3 bloom FBO incomplete (status 0x%x)\n", (unsigned)status);
-		return false;
-	}
-
-	return true;
-}
-
-qboolean GL3_InitBloom(const int width, const int height)
-{
-	gl3state.bloom_width  = width  > 1 ? width  / 2 : 1;
-	gl3state.bloom_height = height > 1 ? height / 2 : 1;
-
-	// --- Bloom extract shader ---
-	gl3state.shaderBloomExtract = CreateProgram(vertexSourcePost, fragmentSourceBloomExtract);
-	if (gl3state.shaderBloomExtract == 0)
-	{
-		ri.Con_Printf(PRINT_ALL, "GL3_InitBloom: failed to create bloom extract shader\n");
-		return false;
-	}
-
-	gl3state.uniBloomExtract_hdrBuffer = glGetUniformLocation(gl3state.shaderBloomExtract, "uHDRBuffer");
-	gl3state.uniBloomExtract_threshold = glGetUniformLocation(gl3state.shaderBloomExtract, "uThreshold");
-
-	GL3_UseShader(gl3state.shaderBloomExtract);
-	glUniform1i(gl3state.uniBloomExtract_hdrBuffer, 0);
-
-	// --- Bloom blur shader ---
-	gl3state.shaderBloomBlur = CreateProgram(vertexSourcePost, fragmentSourceBloomBlur);
-	if (gl3state.shaderBloomBlur == 0)
-	{
-		ri.Con_Printf(PRINT_ALL, "GL3_InitBloom: failed to create bloom blur shader\n");
-		return false;
-	}
-
-	gl3state.uniBloomBlur_image      = glGetUniformLocation(gl3state.shaderBloomBlur, "uImage");
-	gl3state.uniBloomBlur_horizontal = glGetUniformLocation(gl3state.shaderBloomBlur, "uHorizontal");
-	gl3state.uniBloomBlur_texelSize  = glGetUniformLocation(gl3state.shaderBloomBlur, "uTexelSize");
-
-	GL3_UseShader(gl3state.shaderBloomBlur);
-	glUniform1i(gl3state.uniBloomBlur_image, 0);
-
-	// --- Query and initialise bloom uniforms in shaderPost ---
-	gl3state.uniPost_bloomBuffer   = glGetUniformLocation(gl3state.shaderPost, "uBloomBuffer");
-	gl3state.uniPost_bloomStrength = glGetUniformLocation(gl3state.shaderPost, "uBloomStrength");
-
-	GL3_UseShader(gl3state.shaderPost);
-	glUniform1i(gl3state.uniPost_bloomBuffer,   1);		// TMU1
-	glUniform1f(gl3state.uniPost_bloomStrength, 0.0f);
-
-	// --- Create bloom FBOs ---
-	if (!CreateBloomFBO(&gl3state.fboBloomExtract, &gl3state.fboTexBloomExtract,
-						gl3state.bloom_width, gl3state.bloom_height))
-		return false;
-
-	for (int i = 0; i < 2; i++)
-	{
-		if (!CreateBloomFBO(&gl3state.fboBloomPingPong[i], &gl3state.fboTexBloomPingPong[i],
-							gl3state.bloom_width, gl3state.bloom_height))
-			return false;
-	}
-
-	ri.Con_Printf(PRINT_ALL, "GL3 bloom FBOs initialized (%dx%d).\n", gl3state.bloom_width, gl3state.bloom_height);
-
-	return true;
-}
-
-void GL3_ShutdownBloom(void)
-{
-	if (gl3state.fboTexBloomExtract != 0) { glDeleteTextures(1,     &gl3state.fboTexBloomExtract);  gl3state.fboTexBloomExtract = 0; }
-	if (gl3state.fboBloomExtract    != 0) { glDeleteFramebuffers(1, &gl3state.fboBloomExtract);     gl3state.fboBloomExtract    = 0; }
-
-	for (int i = 0; i < 2; i++)
-	{
-		if (gl3state.fboTexBloomPingPong[i] != 0) { glDeleteTextures(1,     &gl3state.fboTexBloomPingPong[i]);  gl3state.fboTexBloomPingPong[i] = 0; }
-		if (gl3state.fboBloomPingPong[i]    != 0) { glDeleteFramebuffers(1, &gl3state.fboBloomPingPong[i]);     gl3state.fboBloomPingPong[i]    = 0; }
-	}
-
-	if (gl3state.shaderBloomExtract != 0) { glDeleteProgram(gl3state.shaderBloomExtract); gl3state.shaderBloomExtract = 0; }
-	if (gl3state.shaderBloomBlur    != 0) { glDeleteProgram(gl3state.shaderBloomBlur);    gl3state.shaderBloomBlur    = 0; }
-
-	gl3state.bloom_width  = 0;
-	gl3state.bloom_height = 0;
-}
-
-void GL3_CompositeHDR(const int w, const int h, const float exposure, const float bloom_strength, const float ao_strength)
+void GL3_CompositeHDR(const int w, const int h, const float ao_strength)
 {
 	if (gl3state.fbo3D == 0 || gl3state.shaderPost == 0)
 		return;
@@ -1090,8 +786,6 @@ void GL3_CompositeHDR(const int w, const int h, const float exposure, const floa
 	glDisable(GL_CULL_FACE);
 
 	GL3_UseShader(gl3state.shaderPost);
-	glUniform1f(gl3state.uniPost_exposure,      exposure);
-	glUniform1f(gl3state.uniPost_bloomStrength, bloom_strength);
 	glUniform1f(gl3state.uniPost_aoStrength,    ao_strength);
 
 	// Bind the HDR color texture to TMU0 and keep the binding cache consistent.
@@ -1099,14 +793,6 @@ void GL3_CompositeHDR(const int w, const int h, const float exposure, const floa
 	glBindTexture(GL_TEXTURE_2D, gl3state.fboTex3D);
 	gl_state.currenttmu = 0;
 	gl_state.currenttextures[0] = (int)gl3state.fboTex3D;
-
-	// Bind the bloom result (or a 1x1 white fallback) to TMU1.
-	glActiveTexture(GL_TEXTURE1);
-	const GLuint bloom_tex = (gl3state.fboTexBloomPingPong[1] != 0)
-		? gl3state.fboTexBloomPingPong[1]
-		: gl3state.whiteTexture;
-	glBindTexture(GL_TEXTURE_2D, bloom_tex);
-	gl_state.currenttextures[1] = (int)bloom_tex;
 
 	// Bind the AO result (or white fallback) to TMU2 — skips gl_state cache (MAX_TEXTURE_UNITS=2).
 	glActiveTexture(GL_TEXTURE2);
@@ -1126,57 +812,6 @@ void GL3_CompositeHDR(const int w, const int h, const float exposure, const floa
 	glBindVertexArray(gl3state.vaoFSQ);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	glBindVertexArray(0);
-}
-
-// Number of separable Gaussian blur passes (must be even so the final result lands in pingpong[1]).
-#define BLOOM_BLUR_PASSES 10
-
-void GL3_RenderBloom(const float threshold, const float strength)
-{
-	if (strength <= 0.0f || gl3state.fboBloomExtract == 0)
-		return;
-
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_BLEND);
-	glDisable(GL_CULL_FACE);
-	glViewport(0, 0, gl3state.bloom_width, gl3state.bloom_height);
-
-	glBindVertexArray(gl3state.vaoFSQ);
-	glActiveTexture(GL_TEXTURE0);
-
-	// --- Bright-pass extract ---
-	glBindFramebuffer(GL_FRAMEBUFFER, gl3state.fboBloomExtract);
-	GL3_UseShader(gl3state.shaderBloomExtract);
-	glUniform1f(gl3state.uniBloomExtract_threshold, threshold);
-	glBindTexture(GL_TEXTURE_2D, gl3state.fboTex3D);
-	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
-	// --- Separable Gaussian blur: ping-pong between two half-res FBOs ---
-	// Pass i even  → horizontal, writes to pingpong[0].
-	// Pass i odd   → vertical,   writes to pingpong[1].
-	// After BLOOM_BLUR_PASSES (even count) the result is in pingpong[1].
-	GL3_UseShader(gl3state.shaderBloomBlur);
-	const float texel_w = 1.0f / (float)gl3state.bloom_width;
-	const float texel_h = 1.0f / (float)gl3state.bloom_height;
-	glUniform2f(gl3state.uniBloomBlur_texelSize, texel_w, texel_h);
-
-	for (int i = 0; i < BLOOM_BLUR_PASSES; i++)
-	{
-		const int horizontal = (i % 2 == 0) ? 1 : 0;
-		const int dst = horizontal ? 0 : 1;
-		const GLuint src_tex = (i == 0)
-			? gl3state.fboTexBloomExtract
-			: gl3state.fboTexBloomPingPong[1 - dst];
-
-		glBindFramebuffer(GL_FRAMEBUFFER, gl3state.fboBloomPingPong[dst]);
-		glUniform1i(gl3state.uniBloomBlur_horizontal, horizontal);
-		glBindTexture(GL_TEXTURE_2D, src_tex);
-		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-	}
-
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glBindVertexArray(0);
-	// Final bloom result is now in fboTexBloomPingPong[1].
 }
 
 // ============================================================
@@ -1274,14 +909,6 @@ qboolean GL3_InitSSAO(const int width, const int height)
 
 	GL3_UseShader(gl3state.shaderSSAOBlur);
 	glUniform1i(gl3state.uniSSAOBlur_ssaoInput, 0);	// TMU0
-
-	// --- Wire up AO uniforms in shaderPost (queried here; sampler bound to TMU2 once) ---
-	gl3state.uniPost_aoBuffer   = glGetUniformLocation(gl3state.shaderPost, "uAOBuffer");
-	gl3state.uniPost_aoStrength = glGetUniformLocation(gl3state.shaderPost, "uAOStrength");
-
-	GL3_UseShader(gl3state.shaderPost);
-	glUniform1i(gl3state.uniPost_aoBuffer,   2);		// TMU2
-	glUniform1f(gl3state.uniPost_aoStrength, 0.0f);
 
 	// --- Generate SSAO hemisphere sample kernel (16 samples, deterministic LCG) ---
 	{

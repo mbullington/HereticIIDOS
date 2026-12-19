@@ -225,18 +225,11 @@ typedef enum
 	key_menu
 } keydest_t;
 
-//mxd. Menu animation state.
+// Route input to a new menu only after it has been drawn.
 typedef enum
 {
-	MS_FADE_IN_START,
-	MS_FADE_IN_LOOP,
-	MS_OPENED,
-	MS_FADE_OUT_START,
-	MS_FADE_OUT_LOOP,
-	MS_ZOOM_IN_START,
-	MS_ZOOM_OUT_START,
-	MS_ZOOM_IN_LOOP,
-	MS_ZOOM_OUT_LOOP
+	MS_PENDING,
+	MS_OPENED
 } MenuState_t;
 
 // The client_static_t structure is persistent through an arbitrary number of server connections.

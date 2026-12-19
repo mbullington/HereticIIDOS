@@ -38,8 +38,6 @@ extern cvar_t* m_item_contrast;
 extern cvar_t* m_item_minlight; // YQ2
 extern cvar_t* m_item_detail;
 
-extern cvar_t* m_item_hd_mode;
-extern cvar_t* m_item_antialiasing;
 
 // Action keys.
 extern cvar_t* m_item_attack;
@@ -225,7 +223,7 @@ typedef struct //mxd
 	char save_name[64];	// "Quicksave mapname", "Entering mapname", "May 4, 1999 19:59:03 mapname".
 	char save_dir[64];	// "quick", "save0", "save1" etc.
 	qboolean load_only;	// When true, show only in Load Game menu.
-	qboolean is_valid;	// When false, save_dir does not exist. 
+	qboolean is_valid;	// When false, save_dir does not exist.
 } menu_saveload_action_t;
 
 extern void M_PushMenu(m_drawfunc_t draw, m_keyfunc_t key);
@@ -246,5 +244,4 @@ extern void Menu_DrawString(int x, int y, const char* name, float alpha, qboolea
 extern void Menu_DrawTextBlock(const char* message, int max_line_length); // H2
 extern void Menu_DrawTitle(const cvar_t* title); // H2
 extern void Menu_DrawBG(const char* bk_path, float scale); //mxd
-extern qboolean m_skip_bg_fill; //mxd. When true, Menu_DrawBG skips black background fill.
 extern menucommon_t* Menu_ItemAtCursor(const menuframework_t* menu);

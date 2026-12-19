@@ -32,9 +32,6 @@
 #define r_fog_underwater_lightmap_adjust gl3_r_fog_underwater_lightmap_adjust
 #define r_frameswap gl3_r_frameswap
 #define r_references gl3_r_references
-#define r_reflections gl3_r_reflections
-#define r_hd_textures gl3_r_hd_textures
-#define r_antialiasing gl3_r_antialiasing
 #define gl_noartifacts gl3_gl_noartifacts
 #define gl_modulate gl3_gl_modulate
 #define gl_lightmap gl3_gl_lightmap
@@ -103,9 +100,6 @@ extern cvar_t* r_fog_underwater;
 extern cvar_t* r_fog_underwater_lightmap_adjust;
 extern cvar_t* r_frameswap;
 extern cvar_t* r_references;
-extern cvar_t* r_reflections;
-extern cvar_t* r_hd_textures;
-extern cvar_t* r_antialiasing;
 
 extern cvar_t* gl_noartifacts;
 
@@ -156,16 +150,12 @@ typedef struct image_s
 	imagetype_t type;
 	int width;
 	int height;
-	int hd_width; // Actual HD texture pixel width (0 if not HD).
-	int hd_height; // Actual HD texture pixel height (0 if not HD).
 	int registration_sequence;
 	struct msurface_s* texturechain;
 	struct msurface_s* multitexturechain;
 	int texnum;
 	byte has_alpha;
 	byte num_frames;
-	byte is_hd; // True when loaded from HDTextures replacement PNG.
-	char* hd_path; // Absolute path to HD replacement PNG (malloc'd, NULL if not HD).
 	struct paletteRGB_s* palette;
 } image_t;
 
@@ -307,7 +297,6 @@ typedef struct
 	// Post-process pass-through shader + uniform locations.
 	GLuint shaderPost;
 	GLint  uniPost_hdrBuffer;
-	GLint  uniPost_exposure;
 
 	// Fog uniforms for shaderPost (depth-based post-process fog).
 	GLint  uniPost_depthMap;
@@ -322,28 +311,6 @@ typedef struct
 	// Full-screen quad VAO/VBO (4 verts: NDC pos2 + tc2).
 	GLuint vaoFSQ;
 	GLuint vboFSQ;
-
-	// Bloom post-process FBOs (half-res: bloom_width x bloom_height, RGB16F, no depth).
-	GLuint fboBloomExtract;
-	GLuint fboTexBloomExtract;
-	GLuint fboBloomPingPong[2];
-	GLuint fboTexBloomPingPong[2];
-	int    bloom_width;
-	int    bloom_height;
-
-	// Bloom shaders + uniform locations.
-	GLuint shaderBloomExtract;
-	GLint  uniBloomExtract_hdrBuffer;
-	GLint  uniBloomExtract_threshold;
-
-	GLuint shaderBloomBlur;
-	GLint  uniBloomBlur_image;
-	GLint  uniBloomBlur_horizontal;
-	GLint  uniBloomBlur_texelSize;
-
-	// Bloom contribution uniforms in shaderPost.
-	GLint  uniPost_bloomBuffer;
-	GLint  uniPost_bloomStrength;
 
 	// AO contribution uniforms in shaderPost.
 	GLint  uniPost_aoBuffer;
@@ -371,22 +338,6 @@ typedef struct
 
 	// Projection params cached for SSAO reconstruction: {P[0], P[5], P[10], P[14]}.
 	float projParams[4];
-
-	// Planar water reflection FBO (half-res: reflect_width x reflect_height, RGBA16F, depth renderbuffer).
-	GLuint fboReflect;
-	GLuint fboTexReflect;     // RGBA16F color texture sampled by water shader.
-	GLuint rboReflectDepth;   // Depth renderbuffer (not sampled).
-	int    reflect_width;
-	int    reflect_height;
-
-	// Water surface shader (same 9-float vertex layout as shader3D, adds projective reflection).
-	GLuint shaderWater;
-	GLint  uniWater_projection;
-	GLint  uniWater_modelview;
-	GLint  uniWater_color;
-	GLint  uniWater_reflectTex;   // unit 1: reflection FBO texture.
-	GLint  uniWater_reflectAmt;   // blend factor.
-	GLint  uniWater_time;
 
 	// Lightmap GL texture IDs
 	GLuint lightmap_textures[MAX_LIGHTMAPS + 1];

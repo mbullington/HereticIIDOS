@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Heretic2Remastered LANGUAGES C CXX)
+project(HereticIIDOS LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -18,7 +18,6 @@ if(DOS)
 	endif()
 
 	set(H2_STATIC_GAME ON CACHE BOOL "Use monolithic engine bindings" FORCE)
-	set(H2_ENABLE_FFMPEG OFF CACHE BOOL "FFmpeg is unavailable on DOS" FORCE)
 	set(H2_DOS_BUILD ON CACHE INTERNAL "Configure the DOS-only target graph")
 	add_subdirectory(dos)
 	return()
@@ -39,46 +38,7 @@ file(MAKE_DIRECTORY "${H2_OUTPUT_DIR}" "${H2_OUTPUT_DIR}/base")
 
 find_package(OpenGL REQUIRED)
 
-option(H2_ENABLE_FFMPEG "Use FFmpeg/libavcodec for MP4/MKV cinematics on non-Apple Unix platforms when available" ON)
 option(H2_STATIC_GAME "Build the engine, game, renderer, sound, player, and client effects into one executable" ON)
-
-set(H2_MP4_SOURCE "${CMAKE_SOURCE_DIR}/src/unix/cl_mp4_stub.c")
-set(H2_MP4_LIBS)
-if(WIN32)
-	set(H2_MP4_SOURCE "${CMAKE_SOURCE_DIR}/src/client/cl_mp4.c")
-	list(APPEND H2_MP4_LIBS mf mfplat mfreadwrite mfuuid ole32)
-elseif(APPLE)
-	enable_language(OBJC)
-	set(CMAKE_OBJC_STANDARD 11)
-	set(CMAKE_OBJC_STANDARD_REQUIRED ON)
-	set(CMAKE_OBJC_EXTENSIONS ON)
-
-	find_library(H2_AVFOUNDATION_FRAMEWORK AVFoundation REQUIRED)
-	find_library(H2_AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
-	find_library(H2_COREMEDIA_FRAMEWORK CoreMedia REQUIRED)
-	find_library(H2_COREVIDEO_FRAMEWORK CoreVideo REQUIRED)
-	find_library(H2_FOUNDATION_FRAMEWORK Foundation REQUIRED)
-	set(H2_MP4_SOURCE "${CMAKE_SOURCE_DIR}/src/unix/cl_mp4_avfoundation.m")
-	list(APPEND H2_MP4_LIBS
-		"${H2_AVFOUNDATION_FRAMEWORK}"
-		"${H2_AUDIOTOOLBOX_FRAMEWORK}"
-		"${H2_COREMEDIA_FRAMEWORK}"
-		"${H2_COREVIDEO_FRAMEWORK}"
-		"${H2_FOUNDATION_FRAMEWORK}")
-elseif(H2_ENABLE_FFMPEG)
-	find_package(PkgConfig QUIET)
-	if(PkgConfig_FOUND)
-		pkg_check_modules(H2_FFMPEG QUIET IMPORTED_TARGET
-			libavformat
-			libavcodec
-			libavutil
-			libswscale)
-		if(H2_FFMPEG_FOUND)
-			set(H2_MP4_SOURCE "${CMAKE_SOURCE_DIR}/src/unix/cl_mp4_ffmpeg.c")
-			list(APPEND H2_MP4_LIBS PkgConfig::H2_FFMPEG)
-		endif()
-	endif()
-endif()
 
 find_package(SDL3 CONFIG QUIET)
 if(TARGET SDL3::SDL3)
@@ -308,7 +268,6 @@ endif()
 file(GLOB CLIENT_SOURCES CONFIGURE_DEPENDS
 	"${CMAKE_SOURCE_DIR}/src/client/*.c"
 	"${CMAKE_SOURCE_DIR}/src/client/menus/*.c")
-list(REMOVE_ITEM CLIENT_SOURCES "${CMAKE_SOURCE_DIR}/src/client/cl_mp4.c")
 file(GLOB QCOMMON_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/qcommon/*.c")
 list(REMOVE_ITEM QCOMMON_SOURCES "${CMAKE_SOURCE_DIR}/src/qcommon/static_libs.c")
 set(H2_LOADER_SOURCE)
@@ -337,10 +296,9 @@ set(H2_EXECUTABLE_TYPE)
 if(WIN32)
 	set(H2_EXECUTABLE_TYPE WIN32)
 endif()
-add_executable(Heretic2R ${H2_EXECUTABLE_TYPE}
+add_executable(HereticIIDOS ${H2_EXECUTABLE_TYPE}
 	"${CMAKE_SOURCE_DIR}/include/libsmacker/smacker.c"
 	${CLIENT_SOURCES}
-	${H2_MP4_SOURCE}
 	"${CMAKE_SOURCE_DIR}/src/game/q_shared.c"
 	${QCOMMON_SOURCES}
 	${SERVER_SOURCES}
@@ -349,19 +307,19 @@ add_executable(Heretic2R ${H2_EXECUTABLE_TYPE}
 	"${CMAKE_SOURCE_DIR}/src/win32/vid_dll.c"
 	"${CMAKE_SOURCE_DIR}/src/win32/vid_Screenshot.c"
 	${H2_PLATFORM_SOURCES})
-h2_common_target(Heretic2R)
-target_compile_definitions(Heretic2R PRIVATE QUAKE2_DLL)
+h2_common_target(HereticIIDOS)
+target_compile_definitions(HereticIIDOS PRIVATE QUAKE2_DLL)
 if(WIN32)
-	list(APPEND H2_PLATFORM_LIBS winmm wsock32)
+	list(APPEND H2_PLATFORM_LIBS winmm wsock32 ole32)
 elseif(NOT H2_STATIC_GAME)
 	list(APPEND H2_PLATFORM_LIBS ${CMAKE_DL_LIBS})
 endif()
 if(H2_STATIC_GAME)
-	target_link_libraries(Heretic2R PRIVATE gamex86 client_effects ref_gl3 snd_sdl3 Player H2Common ${H2_SDL3_TARGET} ${H2_OPENAL_TARGET} OpenGL::GL ${H2_MP4_LIBS} ${H2_PLATFORM_LIBS})
+	target_link_libraries(HereticIIDOS PRIVATE gamex86 client_effects ref_gl3 snd_sdl3 Player H2Common ${H2_SDL3_TARGET} ${H2_OPENAL_TARGET} OpenGL::GL ${H2_PLATFORM_LIBS})
 else()
-	target_link_libraries(Heretic2R PRIVATE H2Common ${H2_SDL3_TARGET} OpenGL::GL ${H2_MP4_LIBS} ${H2_PLATFORM_LIBS})
+	target_link_libraries(HereticIIDOS PRIVATE H2Common ${H2_SDL3_TARGET} OpenGL::GL ${H2_PLATFORM_LIBS})
 endif()
-set_target_properties(Heretic2R PROPERTIES
+set_target_properties(HereticIIDOS PROPERTIES
 	ENABLE_EXPORTS ON
 	RUNTIME_OUTPUT_DIRECTORY "${H2_OUTPUT_DIR}"
 	BUILD_WITH_INSTALL_RPATH ON
@@ -376,6 +334,5 @@ if(H2_STATIC_GAME)
 			"${H2_OUTPUT_DIR}/Client Effects${H2_DYLIB_SUFFIX}"
 			"${H2_OUTPUT_DIR}/ref_gl3${H2_DYLIB_SUFFIX}"
 			"${H2_OUTPUT_DIR}/snd_sdl3${H2_DYLIB_SUFFIX}")
-	add_dependencies(Heretic2R H2RemovePluginLibraries)
+	add_dependencies(HereticIIDOS H2RemovePluginLibraries)
 endif()
-

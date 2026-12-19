@@ -91,7 +91,6 @@ static void CenterPrint(const char* msg, const PalIdx_t color_index) // H2
 		s++;
 	}
 
-	display_msg.total_display_time = display_msg.dispay_time; //mxd. Store total time for fade calculations.
 
 	Com_Printf("\n");
 
@@ -109,7 +108,7 @@ static void CenterPrint(const char* msg, const PalIdx_t color_index) // H2
 		while (trimmed_len > 0 && s[trimmed_len - 1] == ' ')
 			trimmed_len--;
 
-		// Calculate padding to center string. 
+		// Calculate padding to center string.
 		const int padding = max(0, (MAX_MESSAGE_LINE_LENGTH - trimmed_len) / 2);
 		if (padding > 0)
 			memset(line, ' ', padding);
@@ -425,6 +424,26 @@ static void CL_ParseBaseline(void)
 	CL_ParseDelta(&nullstate, &cl_entities[newnum].baseline, newnum, bits);
 }
 
+// Keep multiplayer skin names on the wire. The retail archives use different paths.
+static const char* CL_PlayerSkinPath(const char* path)
+{
+	static const struct { const char* name; const char* retail; } skins[] = {
+		{ "players/male/Corvus.m8",      "models/player/elf/!skin.m8" },
+		{ "players/male/CorvusDmg.m8",   "models/player/elf/!skindmg.m8" },
+		{ "players/male/CorvusP1.m8",    "models/player/elf/!skinp1.m8" },
+		{ "players/male/CorvusP1Dmg.m8", "models/player/elf/!skinp1dmg.m8" },
+		{ "players/male/CorvusP2.m8",    "models/player/elf/!skinp2.m8" },
+		{ "players/male/CorvusP2Dmg.m8", "models/player/elf/!skinp2dmg.m8" },
+		{ "players/male/reflect.m8",     "models/player/elf/!skinreflect.m8" },
+	};
+
+	for (size_t i = 0; i < sizeof(skins) / sizeof(skins[0]); i++)
+		if (Q_stricmp(path, skins[i].name) == 0)
+			return skins[i].retail;
+
+	return path;
+}
+
 void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 {
 	static struct model_s* player_models[MAX_PLAYER_MODELS + 1]; //mxd. player_models[MAX_CLIENTS] is the single-player model?
@@ -450,8 +469,8 @@ void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 
 	if ((int)cl_noskins->value || *s == 0)
 	{
-		Com_sprintf(model_filename, sizeof(model_filename), "players/male/tris.fm");
-		Com_sprintf(skin_filename, sizeof(skin_filename), "players/male/Corvus.m8");
+		Com_sprintf(model_filename, sizeof(model_filename), "models/player/elf/tris.fm");
+		Com_sprintf(skin_filename, sizeof(skin_filename), "models/player/elf/!skin.m8");
 		sprintf_s(skin_name, sizeof(skin_name), "Corvus"); //mxd. sprintf -> sprintf_s // Q2: Com_sprintf
 		sprintf_s(model_name, sizeof(model_name), "male"); //mxd. sprintf -> sprintf_s // Q2: Com_sprintf
 
@@ -462,11 +481,11 @@ void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 
 		if (skin_registered)
 		{
-			ci->skin[SKIN_DAMAGED] = re.RegisterSkin("players/male/CorvusDmg.m8", &skin_registered);
+			ci->skin[SKIN_DAMAGED] = re.RegisterSkin("models/player/elf/!skindmg.m8", &skin_registered);
 			if (!skin_registered)
 				ci->skin[SKIN_DAMAGED] = ci->skin[0];
 
-			ci->skin[SKIN_REFLECTION] = re.RegisterSkin("players/male/reflect.m8", &skin_registered);
+			ci->skin[SKIN_REFLECTION] = re.RegisterSkin("models/player/elf/!skinreflect.m8", &skin_registered);
 			if (!skin_registered)
 				ci->skin[SKIN_REFLECTION] = ci->skin[0];
 		}
@@ -499,7 +518,10 @@ void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 		}
 
 		// Model file.
-		Com_sprintf(model_filename, sizeof(model_filename), "players/%s/tris.fm", model_name);
+		if (Q_stricmp(model_name, "male") == 0)
+			strcpy_s(model_filename, sizeof(model_filename), "models/player/elf/tris.fm");
+		else
+			Com_sprintf(model_filename, sizeof(model_filename), "players/%s/tris.fm", model_name);
 
 		player_models[index] = re.RegisterModel(model_filename);
 		ci->model = &player_models[index];
@@ -507,7 +529,7 @@ void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 		if (*ci->model == NULL)
 		{
 			strcpy_s(model_name, sizeof(model_name), "male"); //mxd. strcpy -> strcpy_s
-			Com_sprintf(model_filename, sizeof(model_filename), "players/male/tris.fm");
+			Com_sprintf(model_filename, sizeof(model_filename), "models/player/elf/tris.fm");
 
 			player_models[index] = re.RegisterModel(model_filename);
 			ci->model = &player_models[index];
@@ -517,7 +539,7 @@ void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 
 		// Skin file.
 		Com_sprintf(skin_filename, sizeof(skin_filename), "players/%s/%s.m8", model_name, skin_name);
-		ci->skin[0] = re.RegisterSkin(skin_filename, &skin_registered);
+		ci->skin[0] = re.RegisterSkin(CL_PlayerSkinPath(skin_filename), &skin_registered);
 
 		if (!skin_registered)
 		{
@@ -539,18 +561,18 @@ void CL_LoadClientinfo(clientinfo_t* ci, const char* s, const int index)
 			}
 
 			Com_sprintf(skin_filename, sizeof(skin_filename), "players/%s/%s.m8", model_name, skin_name);
-			ci->skin[0] = re.RegisterSkin(skin_filename, &skin_registered);
+			ci->skin[0] = re.RegisterSkin(CL_PlayerSkinPath(skin_filename), &skin_registered);
 		}
 
 		char buffer[MAX_QPATH];
 
 		Com_sprintf(buffer, sizeof(buffer), "players/%s/%sDmg.m8", model_name, skin_name);
-		ci->skin[SKIN_DAMAGED] = re.RegisterSkin(buffer, &skin_registered);
+		ci->skin[SKIN_DAMAGED] = re.RegisterSkin(CL_PlayerSkinPath(buffer), &skin_registered);
 		if (!skin_registered)
 			ci->skin[SKIN_DAMAGED] = ci->skin[0];
 
 		Com_sprintf(buffer, sizeof(buffer), "players/%s/reflect.m8", model_name);
-		ci->skin[SKIN_REFLECTION] = re.RegisterSkin(buffer, &skin_registered);
+		ci->skin[SKIN_REFLECTION] = re.RegisterSkin(CL_PlayerSkinPath(buffer), &skin_registered);
 		if (!skin_registered)
 			ci->skin[SKIN_REFLECTION] = ci->skin[0];
 	}
@@ -1028,7 +1050,7 @@ void CL_ParseServerMessage(void)
 				display_msg.is_caption = false;
 				const int msg_index = MSG_ReadShort(&net_message);
 				const int msg_val = MSG_ReadLong(&net_message);
-				
+
 				if (!(int)cl_no_middle_text->value)
 				{
 					const char* msg = CL_GetGameString(msg_index);

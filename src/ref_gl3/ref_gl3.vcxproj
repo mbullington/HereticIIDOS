@@ -37,10 +37,8 @@
     <ClCompile Include="src\gl3_Model.c" />
     <ClCompile Include="src\gl3_SDL.c" />
     <ClCompile Include="src\gl3_Shaders.c" />
-    <ClCompile Include="src\gl3_Shadow.c" />
     <ClCompile Include="src\gl3_Sky.c" />
     <ClCompile Include="src\gl3_Sprite.c" />
-    <ClCompile Include="src\gl3_StbImage.c" />
     <ClCompile Include="src\gl3_Surface.c" />
     <ClCompile Include="src\gl3_Warp.c" />
     <ClCompile Include="src\Hunk.c" />
@@ -61,7 +59,6 @@
     <ClInclude Include="src\gl3_Draw.h" />
     <ClInclude Include="src\gl3_FlexModel.h" />
     <ClInclude Include="src\gl3_Jobs.h" />
-    <ClInclude Include="src\gl3_Shadow.h" />
     <ClInclude Include="src\Skeletons\m_Skeleton.h" />
     <ClInclude Include="src\Skeletons\m_SkeletalCluster.h" />
     <ClInclude Include="src\Skeletons\r_Skeletons.h" />

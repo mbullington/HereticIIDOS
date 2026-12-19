@@ -118,6 +118,7 @@ typedef struct fmdl_s
 	fmstvert_t* st_verts;
 	fmtriangle_t* tris;
 	fmaliasframe_t* frames;
+	unsigned short* player_frame_map;
 	int* glcmds;
 	char* skin_names;
 	fmmeshnode_t* mesh_nodes;

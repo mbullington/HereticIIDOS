@@ -5,10 +5,7 @@
 //
 
 #include "client.h"
-#include "cl_mp4.h"
 #include <libsmacker/smacker.h>
-
-static char cin_temp_file[MAX_OSPATH]; // Temp file path for PAK-extracted video.
 
 typedef struct SMKPlaybackInfo_s
 {
@@ -236,77 +233,6 @@ void SCR_PlayCinematic(const char* name)
 	se.StopAllSounds_Sounding();
 	se.MusicStop();
 
-	// Try HD video replacements (MP4, then MKV) from the HDVideos folder.
-	const char* dot = strrchr(name, '.');
-	const int base_len = dot ? (int)(dot - name) : (int)strlen(name);
-
-	static const char* hd_exts[] = { "mp4", "mkv", NULL };
-
-	for (int e = 0; hd_exts[e] != NULL; e++)
-	{
-		char hd_name[MAX_OSPATH];
-		sprintf_s(hd_name, sizeof(hd_name), "%.*s.%s", base_len, name, hd_exts[e]);
-
-		char hd_relpath[MAX_OSPATH];
-		sprintf_s(hd_relpath, sizeof(hd_relpath), "HDVideos/%s", hd_name);
-
-		// First try finding as a loose file on disk.
-		const char* hd_basepath = FS_GetPath(hd_relpath);
-
-		if (hd_basepath != NULL)
-		{
-			char hd_filepath[MAX_OSPATH];
-			sprintf_s(hd_filepath, sizeof(hd_filepath), "%s/HDVideos/%s", hd_basepath, hd_name);
-			Com_Printf("Opening HD cinematic: '%s'...\n", hd_filepath);
-
-			if (MP4_Open(hd_filepath))
-			{
-				// Background thread is loading; enter cinematic state now.
-				// SCR_RunCinematic will call MP4_FinishOpen and prime the first frame.
-				cl.cinematictime = max(1, cls.realtime);
-				SCR_StartCinematicPlayback();
-				return;
-			}
-		}
-
-		// Try loading from PAK filesystem (extract to temp file for the platform video backend).
-		void* data;
-		const int data_len = FS_LoadFile(hd_relpath, &data);
-
-		if (data != NULL && data_len > 0)
-		{
-			// Write to a temp file in the game directory.
-			sprintf_s(cin_temp_file, sizeof(cin_temp_file), "%s/cin_temp.%s", FS_Gamedir(), hd_exts[e]);
-
-			FILE* tmp;
-			if (fopen_s(&tmp, cin_temp_file, "wb") == 0)
-			{
-				fwrite(data, 1, data_len, tmp);
-				fclose(tmp);
-
-				Com_Printf("Opening HD cinematic from PAK: '%s'...\n", hd_relpath);
-
-				if (MP4_Open(cin_temp_file))
-				{
-					FS_FreeFile(data);
-					// Background thread is loading; enter cinematic state now.
-					cl.cinematictime = max(1, cls.realtime);
-					SCR_StartCinematicPlayback();
-					return;
-				}
-
-				// MP4_Open failed, clean up temp file.
-				remove(cin_temp_file);
-				cin_temp_file[0] = '\0';
-			}
-
-			FS_FreeFile(data);
-		}
-	}
-
-	// No HD video found or supported by the current platform backend; fall back
-	// to the original Smacker cinematic before skipping.
-	Com_Printf("No HD video found for '%s', trying original cinematic.\n", name);
 	if (SCR_TrySMKCinematic(name))
 		return;
 
@@ -319,11 +245,8 @@ void SCR_DrawCinematic(void) // Called every rendered frame.
 	if (cl.cinematictime <= 0)
 		return;
 
-	if (MP4_IsOpen())
-		re.DrawCinematic(MP4_GetVideoFrame(), NULL); // NULL palette = BGRA MP4 frame
-	else if (spi.smk_obj != NULL)
+	if (spi.smk_obj != NULL)
 		re.DrawCinematic(spi.video_frame, (const paletteRGB_t*)spi.palette);
-	// While MP4_IsLoading(), we just show whatever the engine draws (black).
 }
 
 void SCR_RunCinematic(void) // Called every rendered frame.
@@ -331,96 +254,43 @@ void SCR_RunCinematic(void) // Called every rendered frame.
 	if (cl.cinematictime < 1)
 		return;
 
-	// Background thread still loading - keep the frame loop alive but don't advance.
-	if (MP4_IsLoading())
-		return;
-
-	if (spi.smk_obj != NULL)
-	{
-		// Pause if menu or console is up.
-		if (cls.key_dest != key_game)
-		{
-			cl.cinematictime = (int)((float)cls.realtime - (float)(spi.frame * 1000) / spi.fps);
-			return;
-		}
-
-		// Do before SCR_DoCinematicFrame() to allow the last SMK frame to render.
-		if (spi.frame >= spi.total_frames)
-		{
-			SCR_FinishCinematic();
-			return;
-		}
-
-		const int frame = (int)((float)(cls.realtime - cl.cinematictime) * spi.fps / 1000.0f);
-		if (frame <= spi.frame)
-			return;
-
-		if (frame > spi.frame + 1)
-		{
-			Com_Printf("Dropped frame: %i > %i\n", frame, spi.frame + 1);
-			cl.cinematictime = (int)((float)cls.realtime - (float)(spi.frame * 1000) / spi.fps);
-		}
-
-		SCR_DoCinematicFrame();
-		return;
-	}
-
-	// Background load finished - finalize on the main thread (GPU resources).
-	if (!MP4_IsOpen())
-	{
-		if (!MP4_FinishOpen())
-		{
-			SCR_FinishCinematic();
-			return;
-		}
-
-		// Set cinematic time now that FPS is available, and prime the first frame.
-		cl.cinematictime = (int)((float)cls.realtime - 2000.0f / MP4_GetFPS());
-		cl.cinematictime = max(1, cl.cinematictime);
-		MP4_NextFrame();
-		return;
-	}
-
-	const float fps = MP4_GetFPS();
-	const int   cur = MP4_GetFrame();
-
-	// Pause if menu or console is up.
-	if (cls.key_dest != key_game)
-	{
-		cl.cinematictime = (int)((float)cls.realtime - (float)(cur * 1000) / fps);
-		return;
-	}
-
-	if (MP4_AtEnd())
+	if (spi.smk_obj == NULL)
 	{
 		SCR_FinishCinematic();
 		return;
 	}
 
-	const int frame = (int)((float)(cls.realtime - cl.cinematictime) * fps / 1000.0f);
-	if (frame <= cur)
+	// Pause if menu or console is up.
+	if (cls.key_dest != key_game)
+	{
+		cl.cinematictime = (int)((float)cls.realtime - (float)(spi.frame * 1000) / spi.fps);
+		return;
+	}
+
+	// Do before SCR_DoCinematicFrame() to allow the last SMK frame to render.
+	if (spi.frame >= spi.total_frames)
+	{
+		SCR_FinishCinematic();
+		return;
+	}
+
+	const int frame = (int)((float)(cls.realtime - cl.cinematictime) * spi.fps / 1000.0f);
+	if (frame <= spi.frame)
 		return;
 
-	if (frame > cur + 1)
-		cl.cinematictime = (int)((float)cls.realtime - (float)(cur * 1000) / fps);
+	if (frame > spi.frame + 1)
+	{
+		Com_Printf("Dropped frame: %i > %i\n", frame, spi.frame + 1);
+		cl.cinematictime = (int)((float)cls.realtime - (float)(spi.frame * 1000) / spi.fps);
+	}
 
-	MP4_NextFrame();
+	SCR_DoCinematicFrame();
 }
 
 void SCR_StopCinematic(void)
 {
 	cl.cinematictime = 0; // Done
-	if (MP4_IsOpen() || MP4_IsLoading() || MP4_GetVideoFrame() != NULL)
-		MP4_Shutdown();
-
 	SMK_Shutdown();
-
-	// Clean up temp file extracted from PAK.
-	if (cin_temp_file[0] != '\0')
-	{
-		remove(cin_temp_file);
-		cin_temp_file[0] = '\0';
-	}
 }
 
 // Called when either the cinematic completes, or it is aborted.

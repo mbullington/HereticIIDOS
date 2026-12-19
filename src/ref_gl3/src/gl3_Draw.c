@@ -504,20 +504,12 @@ void Draw_Name(const vec3_t origin, const char* name, const paletteRGBA_t color)
 
 // ============================================================
 // Cinematic rendering (GL3).
-//
-// palette == NULL  ->  data is BGRA from WMF (MFVideoFormat_RGB32, bottom-up).
-//                      Uploaded with GL_BGRA; drawn with V-flipped UVs so the
-//                      image is displayed right-side up on screen.
-// palette != NULL  ->  data is 8-bit palettized (SMK).  Each byte is a palette
-//                      index; the 256-entry RGB palette is in 'palette'.
 // ============================================================
 
 static GLuint cin_texture  = 0;
 static int    cin_width    = 0;
 static int    cin_height   = 0;
 static byte*  cin_rgba     = NULL; // Expand buffer for palettized (SMK) path.
-static GLuint cin_pbo[2]   = { 0, 0 }; // Double-buffered PBOs for async MP4 upload.
-static int    cin_pbo_idx  = 0;         // Index of the PBO being written by the CPU this frame.
 
 void Draw_InitCinematic(const int width, const int height)
 {
@@ -534,26 +526,9 @@ void Draw_InitCinematic(const int width, const int height)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	// WMF (MFVideoFormat_RGB32 / BGRA) outputs alpha=0 on many drivers.
-	// Force the sampled alpha to always return 1.0 so the shader's
-	// discard-on-alpha test never falsely rejects video pixels.
-	const GLint swizzle_a = GL_ONE;
-	glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, &swizzle_a);
 	glBindTexture(GL_TEXTURE_2D, 0);
 
 	cin_rgba = malloc((size_t)(width * height * 4));
-
-	// Allocate two PBOs for double-buffered async uploads (MP4 path).
-	// Pre-fill with zeroes so the first async upload shows black rather than garbage.
-	const GLsizeiptr pbo_size = (GLsizeiptr)(width * height * 4);
-	glGenBuffers(2, cin_pbo);
-	for (int i = 0; i < 2; i++)
-	{
-		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, cin_pbo[i]);
-		glBufferData(GL_PIXEL_UNPACK_BUFFER, pbo_size, NULL, GL_STREAM_DRAW);
-	}
-	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-	cin_pbo_idx = 0;
 }
 
 void Draw_CloseCinematic(void)
@@ -568,20 +543,13 @@ void Draw_CloseCinematic(void)
 		free(cin_rgba);
 		cin_rgba = NULL;
 	}
-	if (cin_pbo[0] != 0)
-	{
-		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-		glDeleteBuffers(2, cin_pbo);
-		cin_pbo[0] = cin_pbo[1] = 0;
-	}
-	cin_pbo_idx = 0;
 	cin_width  = 0;
 	cin_height = 0;
 }
 
 void Draw_Cinematic(const byte* data, const paletteRGB_t* palette)
 {
-	if (cin_texture == 0 || data == NULL)
+	if (cin_texture == 0 || data == NULL || palette == NULL || cin_rgba == NULL)
 		return;
 
 	// Clear the back buffer to black each cinematic frame.
@@ -595,57 +563,20 @@ void Draw_Cinematic(const byte* data, const paletteRGB_t* palette)
 	GL3_UpdateProjection2D((float)viddef.width, (float)viddef.height);
 
 	// Upload the video frame to the cinematic texture.
-	// Explicitly select TMU0: post-processing leaves the active unit at TMU2 (AO),
-	// which would misdirect both the upload and the draw if not reset here.
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, cin_texture);
 
-	if (palette == NULL)
+	const int npixels = cin_width * cin_height;
+	for (int i = 0; i < npixels; i++)
 	{
-		// MP4 path: double-buffered PBO async upload.
-		// Frame N: GPU DMAs from pbo[upload_idx] to the texture (no CPU stall).
-		//          CPU writes the new frame into pbo[write_idx] via map/unmap.
-		// The 1-frame latency (texture lags data by one frame) is imperceptible at video FPS.
-		const GLsizeiptr pbo_size  = (GLsizeiptr)(cin_width * cin_height * 4);
-		const int        write_idx  = cin_pbo_idx;
-		const int        upload_idx = 1 - cin_pbo_idx;
-		cin_pbo_idx = upload_idx; // Swap for next frame.
-
-		// Async DMA: PBO[upload_idx] → texture.  NULL offset means "read from bound PBO".
-		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, cin_pbo[upload_idx]);
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cin_width, cin_height, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
-
-		// CPU fills PBO[write_idx] with the current frame.
-		// GL_MAP_INVALIDATE_BUFFER_BIT lets the driver give us fresh memory without
-		// waiting for any pending GPU read of the old contents.
-		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, cin_pbo[write_idx]);
-		void* ptr = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, pbo_size,
-			GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
-		if (ptr != NULL)
-		{
-			memcpy(ptr, data, (size_t)pbo_size);
-			glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-		}
-		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+		const byte idx = data[i];
+		cin_rgba[i * 4 + 0] = palette[idx].r;
+		cin_rgba[i * 4 + 1] = palette[idx].g;
+		cin_rgba[i * 4 + 2] = palette[idx].b;
+		cin_rgba[i * 4 + 3] = 255;
 	}
-	else
-	{
-		// SMK path: expand 8-bit palettized data to RGBA.
-		if (cin_rgba != NULL)
-		{
-			const int npixels = cin_width * cin_height;
-			for (int i = 0; i < npixels; i++)
-			{
-				const byte idx = data[i];
-				cin_rgba[i * 4 + 0] = palette[idx].r;
-				cin_rgba[i * 4 + 1] = palette[idx].g;
-				cin_rgba[i * 4 + 2] = palette[idx].b;
-				cin_rgba[i * 4 + 3] = 255;
-			}
-			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cin_width, cin_height,
-				GL_RGBA, GL_UNSIGNED_BYTE, cin_rgba);
-		}
-	}
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cin_width, cin_height,
+		GL_RGBA, GL_UNSIGNED_BYTE, cin_rgba);
 
 	// Compute letterboxed destination rect (preserve aspect ratio).
 	const float scr_w = (float)viddef.width;
@@ -671,8 +602,6 @@ void Draw_Cinematic(const byte* data, const paletteRGB_t* palette)
 
 	// Draw the cinematic quad.
 	// GL3_DrawQuad2D(x, y, w, h, s0, t0, s1, t1, r, g, b, a)
-	// WMF MFVideoFormat_RGB32 with MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING outputs
-	// top-down frames, so no V-flip is needed — use normal (0 → 1) texture coordinates.
 	const float t0 = 0.0f;
 	const float t1 = 1.0f;
 

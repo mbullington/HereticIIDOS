@@ -12,7 +12,9 @@
 
 static char* raven_credits[] =
 {
-	"+HERETIC II REMASTERED",
+	"+HereticIIDOS",
+	"",
+	"+HERETIC II",
 	"",
 	"+BY RAVEN SOFTWARE",
 	"+A STUDIO OF ACTIVISION, INC.",

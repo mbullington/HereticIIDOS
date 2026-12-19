@@ -4,6 +4,10 @@
 *.h -text whitespace=cr-at-eol
 *.cpp -text whitespace=cr-at-eol
 *.md -text whitespace=cr-at-eol
+*.sln -text whitespace=cr-at-eol
+*.vcxproj -text whitespace=cr-at-eol
+*.vcxproj.filters -text whitespace=cr-at-eol
+*.bat -text whitespace=cr-at-eol
 
 # Build and automation files use normalized LF.
 *.cmake text eol=lf
